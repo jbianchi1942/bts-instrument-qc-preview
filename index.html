@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>BTS Instrument QC</title>
-<meta name="claude:search" content="A prototype dashboard for tracking flow cytometer daily QC over time across a core's named instruments, grouped by model. Pick an instrument to see today's pass or fail status, alerts for drift and expired beads, Levey-Jennings trend plots for gain, rCV, median, laser power and delay, a heatmap of recent runs, and a run log. QC report files can be dropped onto the page to add them. Steel-grey control-room look with red alarms.">
+<meta name="claude:search" content="A prototype dashboard for tracking flow cytometer daily QC over time across a core's named instruments, grouped by model. Pick an instrument to see today's pass or fail status, alerts for drift and expired beads, trend plots per detector (gain, median vs target, rCV) and per laser (power, delay), sorter detector and sorting trends, and a run log. QC report files can be dropped onto the page to add them. Steel-grey control-room look with red alarms.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
@@ -13,6 +13,7 @@
 :root{color-scheme:light dark;
   --bg:light-dark(#d5dbe0,#16191c);--panel:light-dark(#ffffff,#1f2428);--ink:light-dark(#0d0f11,#eef1f3);
   --mute:light-dark(#4d5660,#9aa4ad);--line:light-dark(#c4cbd1,#30363c);--grid:light-dark(#e6eaed,#2a2f34);
+  --las-uv:light-dark(#7b1fa2,#d59ae6);--las-violet:light-dark(#5a3dc8,#b5a6ff);--las-blue:light-dark(#0b63c5,#7db6ff);--las-yellow:light-dark(#8a6a00,#f0c94a);--las-red:light-dark(#c0261d,#ff8f85);--las-ir:light-dark(#8c3b2a,#e9a594);--las-scatter:light-dark(#4a5560,#b9c3cc);
   --alarm:#e8251a;--warn:#fbb315;--good:#0aac23;--trace:light-dark(#3b4550,#b9c3cc);--band:light-dark(#eef1f3,#262b30);--sd1:light-dark(#dce2e7,#323940);
   --mid:light-dark(#efefef,#383838)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
@@ -114,6 +115,33 @@ details.sgrp .sitem{font-size:14px;min-height:40px}
 .controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .callout-proposal{background:#fff4d6;border:1px solid #e8cf86;border-radius:10px;padding:14px 18px;margin:16px 0;color:#3d2e00}
 .callout-proposal h3{margin:0 0 6px}.callout-proposal p{margin:6px 0;line-height:1.5}.callout-proposal table{margin:10px 0;background:transparent}.callout-proposal td,.callout-proposal th{vertical-align:top}
+.mgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}.mgrid.m4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.mgrid.mcols{margin:0 0 8px;padding:0 14px;font-size:13px;font-weight:600;color:var(--mute);text-transform:uppercase;letter-spacing:.03em}
+h3.mhead{margin:28px 0 10px;font-size:15px}h3.mhead:first-child{margin-top:4px}
+.mc{min-width:0;border:1px solid var(--line);border-radius:10px;padding:12px 14px 6px;background:var(--panel);transition:outline-color .3s}.mc svg{width:100%;display:block}.mc.flash{outline:2px solid var(--trace);outline-offset:4px}
+a.bookit{color:inherit;font-weight:600;text-decoration:underline;text-underline-offset:2px}
+.bk h3{margin:26px 0 4px;font-size:17px}.bk h3:first-of-type{margin-top:18px}
+.bk .bkrow{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.bkbtn{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:0 14px 0 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);font:600 14px Inter,sans-serif;text-decoration:none;cursor:pointer}
+.bkbtn:hover{background:var(--band)}.bkbtn.plain{padding-left:14px}
+.bkbtn b{min-width:24px;padding:1px 6px;border-radius:6px;background:var(--band);font:600 12px Inter,sans-serif;text-align:center}
+.bkbtn[aria-disabled=true]{opacity:.45;pointer-events:none}
+.bk input[type=search],.bk input[type=text]{font:14px Inter,sans-serif;height:38px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);min-width:280px}
+.bk .bklook{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-top:10px}
+.bk .bklook .mc{padding:14px}.bk .bklook .bkrow{flex-wrap:nowrap}
+@media(max-width:820px){.bk .bklook{grid-template-columns:minmax(0,1fr)}}
+.bk .bkbar{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 0;background:var(--panel);border-bottom:1px solid var(--line)}
+.bk details.bkcat{border-bottom:1px solid var(--line)}
+.bk details.bkcat>summary{cursor:pointer;padding:10px 4px;font:600 15px Inter,sans-serif}
+.bk details.bkcat>summary small{margin-left:8px;color:var(--mute);font-weight:500}
+.bk details.bkcat>summary .bkbtn{float:right;min-height:30px;padding:0 10px;font-size:13px;margin-top:-4px}
+.bk .bkinst{display:flex;align-items:center;gap:10px;padding:6px 4px 6px 22px;border-top:1px solid var(--band)}
+.bk .bkinst label{flex:1;display:flex;gap:10px;align-items:center;cursor:pointer}
+.bk .bkinst small{color:var(--mute)}.bk .bkinst a{font-size:13px;color:inherit}
+.bk .bkinst input{width:18px;height:18px}
+.ldot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:1px}
+.mch{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:13px;margin-bottom:6px}.mch b{font-weight:600}
+@media (max-width:1100px){.mgrid.m4{grid-template-columns:repeat(2,minmax(0,1fr))}}@media (max-width:800px){.mgrid,.mgrid.m4{grid-template-columns:1fr}.mgrid.mcols{display:none}}
 p.about-intro{margin:8px 0 0;max-width:110ch;font-size:15px}
 ul.about-src{margin:6px 0 0;padding-left:20px}ul.about-src li{margin:3px 0}
 table.about td:first-child{font-weight:600}
@@ -224,7 +252,7 @@ ol.steps li::before{content:counter(s);display:block;font:700 22px "Inter Tight"
 <main>
   <section class="panel" id="aboutsec" hidden>
     <h2>About</h2>
-    <p class="about-intro">BTS Instrument QC collects the QC and calibration data that the core's flow cytometers and cell sorters already produce, and shows it in one place. For each instrument it plots QC metrics over time (laser delay and power, gains, bead medians and CVs, detector bead means, drop drive, sort delay), with failed runs and service visits shown. Bead-based control measurements are also shown as Levey-Jennings charts (mean and ±1/±2/±3 SD limits from a baseline set after each service visit or bead lot change, with Westgard rule violations marked). Each CytoFLEX QC run is reported as Passed, Caution (failure limited to non-indicator channels) or Failed. It flags expired beads, channels near their limits, recurring failures, instrument warnings and step changes or drift since the last service, so performance changes can be seen and addressed before they cause a failed run or a failed sort.</p>
+    <p class="about-intro">BTS Instrument QC collects the QC and calibration data that the core's flow cytometers and cell sorters already produce, and shows it in one place. For each instrument it plots QC metrics over time (laser delay and power, gains, bead medians and CVs, detector bead means, drop drive, sort delay), with failed runs and service visits shown. Plots follow the layout of the UMGCC InstrumentQC dashboard: one plot per metric, one point per run, with out-of-limit results in red, vendor QC limits as dashed lines and service visits as vertical lines. Each CytoFLEX QC run is reported as Passed, Caution (failure limited to non-indicator channels) or Failed. It flags expired beads, channels near their limits, recurring failures, instrument warnings and step changes or drift since the last service, so performance changes can be seen and addressed before they cause a failed run or a failed sort.</p>
     <h3 style="margin-top:16px">Readers available for</h3>
     <ul class="lbl about-src">
       <li><b>Analyzers:</b> Beckman Coulter CytoFLEX LX; CytoFLEX S (same file format expected; not yet verified with CytoFLEX S files)</li>
@@ -263,7 +291,7 @@ ol.steps li::before{content:counter(s);display:block;font:700 22px "Inter Tight"
     <ul class="lbl about-src">
       <li>CytoFLEX: Nyan Cat (395 runs, Oct 2024 – Dec 2026) and Salem (2,516 runs, Jun 2020 – Dec 2026). 722 Salem files without a serial number were assigned by source folder.</li>
       <li>Sorters: Stepan (MA900, Jan – Dec 2026) and Pudge (SH800, Nov 2025 – Dec 2026).</li>
-      <li>Instrument names, rooms and serial numbers: BookIt instrument list and the service record spreadsheet.</li>
+      <li>Instrument names, rooms and serial numbers: bookitlab instrument list and the service record spreadsheet.</li>
       <li>Service records: service record spreadsheet (dropped on this page). Markers labelled "inferred" are derived from QC data, not from service records.</li>
       <li>Dropped runs and raw files are stored with this page.</li>
     </ul>
@@ -309,29 +337,19 @@ ol.steps li::before{content:counter(s);display:block;font:700 22px "Inter Tight"
     <h3 style="margin-top:16px">Charts</h3>
     <table class="about">
       <tr><th>Tab</th><th>How to read it</th></tr>
-      <tr><td><b>Trend</b></td><td>One point per run. Shaded bands are the mean ±1 and ±2 SD of the runs in the selected range, for orientation only; they move when the range changes. Open circle: outside ±2 SD. Red: failed run. Vertical lines: service records (solid) and events inferred from the data (dotted). Bottom strip: bead lot.</td></tr>
-      <tr><td><b>Levey-Jennings</b></td><td>Fixed limits from a baseline: the mean and SD of the first 20 QC days after each service record or bead lot change (cleaning-only entries do not reset it). Lines at the mean, ±1, ±2 and ±3 SD. Applied to control measurements only (CytoFLEX gain, rCV, laser delay and power; sorter bead HP-CV and detector means); settings and regulated values such as drop drive, sort delay, sheath pressure and MA900 laser power are not charted here. One QC result per day (the last passing run) is counted.</td></tr>
-      <tr><td><b>Channels / Detectors</b></td><td>Heatmap, one row per channel, one column per run. Colour is the % difference from that row's median over the columns shown: blue below, red above.</td></tr>
-      <tr><td><b>Lasers</b></td><td>Small charts of delay and power per laser for the selected range. The number after each value is the median of the last runs minus the median of the first runs in the range.</td></tr>
+      <tr><td><b>Detectors (CytoFLEX)</b></td><td>Select a laser. Top row: laser power and laser delay. Below: one row per detector on that laser, with gain, median vs target (%) and rCV (%). One point per QC run; red points are channels or lasers outside the CytoFLEX QC limits in that run. Dashed red lines: QC limits (median ±5% of target; rCV limit per channel). Vertical lines: service records (solid) and events inferred from the QC data (dashed).</td></tr>
+      <tr><td><b>Laser names</b></td><td>Lasers are labelled by wavelength and colour-coded. CytoFLEX QC files name lasers by colour only (UV, Violet, Blue, Yellow, Red, IR); the wavelengths are from the CytoFLEX IFU B49006AP, p. 1-39: UV 355 nm, NUV 375 nm, Violet 405 nm, Blue 488 nm, Yellow 561 nm, Red 638 nm, IR 808 nm. Sony logs record the wavelength directly.</td></tr>
+      <tr><td><b>Detectors (sorters)</b></td><td>Setup bead HP-CV, laser power (MA900) and setup bead mean per detector, one point per successful calibration on the selected chip size. Red triangles on the axis: failed calibration sessions. The Sony software logs contain no per-metric acceptance limits, so no limit lines are drawn. Service record lines come from the service-record spreadsheet.</td></tr>
+      <tr><td><b>Sorting (sorters)</b></td><td>Drop drive at calibration, drive during sorts (bar = min–max per sort), drop clock, break-off position, sort delay, side-stream deflection per stream, sheath pressure and room temperature, for the selected chip size.</td></tr>
+      <tr><td><b>Errors and warnings (sorters)</b></td><td>Calibration results, instrument error and warning messages, and service records by date.</td></tr>
       <tr><td><b>Run log / Calibration log</b></td><td>Latest runs or sessions, newest first, with a CSV download of the instrument's full history.</td></tr>
     </table>
 
-    <h3 style="margin-top:16px">Westgard rules (Levey-Jennings tab)</h3>
-    <table class="about">
-      <tr><th>Rule</th><th>Triggered by</th><th>Usually indicates</th></tr>
-      <tr><td><b>1-3s</b></td><td>One result beyond ±3 SD</td><td>Large error: bad run, bubble, wrong beads</td></tr>
-      <tr><td><b>2-2s</b></td><td>Two consecutive results beyond the same ±2 SD limit</td><td>Systematic shift</td></tr>
-      <tr><td><b>R-4s</b></td><td>Two consecutive results on opposite sides, more than 4 SD apart</td><td>Random error, unstable measurement</td></tr>
-      <tr><td><b>4-1s</b></td><td>Four consecutive results beyond the same ±1 SD limit</td><td>Small sustained shift</td></tr>
-      <tr><td><b>10x</b></td><td>Ten consecutive results on the same side of the mean</td><td>Slow drift or small step</td></tr>
-    </table>
-    <p class="lbl" style="margin-top:6px">A single result beyond ±2 SD is expected about once in 20 runs and is shown as an open circle, not as a rule violation.</p>
-
     <h3 style="margin-top:16px">Using the charts</h3>
     <ul class="about-src">
-      <li>Hover over a point for the run date, value, bead lot, distance from the mean in SD and any rule violation.</li>
+      <li>Hover over a point for the run date, value, bead lot and QC result. Hover over a service marker for the service record.</li>
       <li>1M / 3M / 6M / 1Y / All / Custom set the date range for every tab.</li>
-      <li>"view trend" in an alert opens the chart for the metric and channel concerned.</li>
+      <li>"view trend" in an alert opens the tab and highlights the chart for the metric and channel concerned.</li>
     </ul>
   </section>
   <section class="panel" id="futuresec" hidden>
@@ -341,7 +359,20 @@ ol.steps li::before{content:counter(s);display:block;font:700 22px "Inter Tight"
     <p class="about-intro">The MA900 has two QC functions separate from the startup auto calibration (Operator's Guide pp. 51–52, 125). <b>Daily QC</b> checks chip alignment and optical characteristics with automatic setup beads, measuring rCV, Area and Height of the QC target channel against the imported bead lot file. <b>Performance QC</b>, recommended once a month, checks detector linearity and sensitivity (Separation Index) with 8-peak beads. Results are stored with bead lot and can be exported to CSV; the software shows Performance QC history as Levey-Jennings plots. Stepan's logs show Daily QC run once (at installation) and no regular Performance QC. Running both would add bead-lot-tracked detector QC to the sorter pages; a reader for the Daily QC and Performance QC result files (XML) can be added to this site.</p>
     <h3 style="margin-top:16px">Recommended practice: bead MFI at fixed settings</h3>
     <p class="about-intro">CytoFLEX daily QC adjusts each detector's gain until the QC beads reach their target, so the bead median is corrected every day and instrument drift only appears indirectly, as a change in gain. Acquiring the same QC beads once at fixed gains before daily QC gives a direct MFI measurement that the QC has not corrected. Its trend shows loss of sensitivity in a detector or laser as it happens, and shows how far the instrument drifts between QC runs. The UMGCC flow core (InstrumentQC, D. Rach) acquires 3,000 QC beads at fixed settings before and after daily QC for this reason, and reports significant drift from the set point in samples acquired before daily QC on some instruments. Running daily QC at startup, before samples are acquired, is recommended for the same reason.</p>
+    <h3 style="margin-top:16px">Possible addition: Levey-Jennings limits and Westgard rules</h3>
+    <p class="about-intro">Levey-Jennings charts add fixed control limits to a trend plot: the mean and ±1, ±2 and ±3 SD of a baseline period (for example the first 20 QC days after a service visit or bead lot change). Westgard rules then flag patterns against those limits, as in clinical laboratory QC. They apply to independent control measurements, such as bead MFI acquired at fixed settings, one result per day; values that the instrument adjusts or regulates (CytoFLEX median vs target, laser power held by power control, sheath pressure) are not suitable. Open points before adoption: which metrics, which rules should raise an alert, and the source of acceptance limits (vendor documentation, CLSI H62, ISAC/SRL guidance).</p>
+    <table class="about">
+      <tr><th>Rule</th><th>Triggered by</th><th>Usually indicates</th></tr>
+      <tr><td><b>1-3s</b></td><td>One result beyond ±3 SD</td><td>Large error: bad run, bubble, wrong beads</td></tr>
+      <tr><td><b>2-2s</b></td><td>Two consecutive results beyond the same ±2 SD limit</td><td>Systematic shift</td></tr>
+      <tr><td><b>R-4s</b></td><td>Two consecutive results on opposite sides, more than 4 SD apart</td><td>Random error, unstable measurement</td></tr>
+      <tr><td><b>4-1s</b></td><td>Four consecutive results beyond the same ±1 SD limit</td><td>Small sustained shift</td></tr>
+      <tr><td><b>10x</b></td><td>Ten consecutive results on the same side of the mean</td><td>Slow drift or small step</td></tr>
+    </table>
+    <p class="lbl" style="margin-top:6px">A single result beyond ±2 SD is expected about once in 20 runs and is not a rule violation.</p>
+
   </section>
+  <section class="panel" id="bookitsec" hidden></section>
   <section class="panel" id="addsec" hidden>
     <h2>Add QC data</h2>
     <div class="add" style="margin-top:12px">

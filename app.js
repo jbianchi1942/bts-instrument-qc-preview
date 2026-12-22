@@ -9,7 +9,10 @@ const NS = 'http://www.w3.org/2000/svg';
 const DAY = 864e5;
 const LOT_COLORS = ['#257de0','#f47230','#00b894','#f2a600','#ee7fac','#008a17','#6a4ce2','#ec4647'];
 const LASER_COLOR = {UV:'#7d3cf0', Violet:'#5b4cdb', Blue:'#257de0', Yellow:'#e8c300', Red:'#ec4647', IR:'#8a1c1c'};
-const LASER_ORDER = ['UV','Violet','Blue','Yellow','Red','IR'];
+const LASER_ORDER = ['UV','NUV','Violet','Blue','Yellow','Red','IR'];
+// CytoFLEX QC files name lasers by colour only; wavelengths from the CytoFLEX/S/LX IFU B49006AP, p. 1-39 (laser specifications).
+const LASER_NM = {UV:355, NUV:375, Violet:405, Blue:488, Yellow:561, Red:638, IR:808};
+const lname = L => LASER_NM[L] ? LASER_NM[L] + ' nm' : L;
 
 // Filled from data/instruments.json (made from registry/instruments.csv).
 // Each instrument's key (i.sn) is "i" + its asset tag. i.serial is the manufacturer serial (may be blank).
@@ -24,7 +27,7 @@ const INFERRED = {XX00002: [
 
 const runsBySn = {};         // instrument key -> runs, oldest first
 const seen = new Set();      // run keys already loaded (for duplicate checks)
-const state = {sn:'', model:'', metric:'delay', ch:'Violet', range:'3m', from:'', to:'', page:'home'};   // page: home | about | help | future | add | inst   // range/from/to: one date range for every page
+const state = {sn:'', model:'', laser:'', range:'1y', from:'', to:'', page:'home'};   // page: home | about | help | future | add | inst   // range/from/to: one date range for every page
 const parseT = t => { const [d, h] = t.split(' '); const [y,m,dd] = d.split('-').map(Number); const [hh,mi] = (h||'0:0').split(':').map(Number); return new Date(y, m-1, dd, hh, mi); };
 const parseD = s => { const [y,m,d] = s.split('-').map(Number); return new Date(y, m-1, d); };
 const fmtD = d => d.toLocaleDateString(undefined, {month:'short', day:'numeric', year:'numeric'});
@@ -33,7 +36,10 @@ const median = a => { const s = [...a].sort((x,y)=>x-y); const n = s.length; ret
 const mean = a => a.reduce((x,y)=>x+y,0) / a.length;
 const sd = a => { const m = mean(a); return Math.sqrt(a.reduce((x,y)=>x+(y-m)**2,0) / Math.max(1, a.length-1)); };
 const isIR = r => /^IR/i.test(r.lot);
-const laserOf = ch => ch === 'FSC' || ch === 'SSC' ? 'Scatter' : ch.startsWith('UV') ? 'UV' : ch.startsWith('IR') ? 'IR' : ({B:'Blue',Y:'Yellow',R:'Red',V:'Violet'})[ch[0]] || 'Other';
+// Some CytoFLEX S configurations name detectors by dye instead of laser+wavelength (DJ Catnip: CytoFLEX S V4-B2-Y4-R3 default dye names).
+const DYE_LASER = {PB450:'Violet', KO525:'Violet', Violet610:'Violet', Violet660:'Violet', FITC:'Blue', PerCP:'Blue',
+  PE:'Yellow', ECD:'Yellow', 'PC5.5':'Yellow', PC7:'Yellow', APC:'Red', 'APC-A700':'Red', 'APC-A750':'Red'};
+const laserOf = ch => ch === 'FSC' || ch === 'SSC' ? 'Scatter' : DYE_LASER[ch] ? DYE_LASER[ch] : ch.startsWith('NUV') ? 'NUV' : ch.startsWith('UV') ? 'UV' : ch.startsWith('IR') ? 'IR' : ({B:'Blue',Y:'Yellow',R:'Red',V:'Violet'})[ch[0]] || 'Other';
 const store = {
   get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
@@ -139,7 +145,7 @@ function alertsFor(runs, key = state.sn) {
       const go = {metric:idx ? 'power' : 'delay', ch:L};
       for (const st of recentSteps(key, steps, endD)) shifts.push({...st, L, what, unit, go});
       if (drift && (idx === 0 || drift.b < drift.a))
-        out.push({sev:idx === 0 ? 'warning' : 'info', t:`${L} laser ${what} drift ${drift.b - drift.a > 0 ? '+' : ''}${(drift.b - drift.a).toFixed(1)} ${unit} since ${fmtD(drift.from)}`,
+        out.push({sev:idx === 0 ? 'warning' : 'info', t:`${lname(L)} laser ${what} drift ${drift.b - drift.a > 0 ? '+' : ''}${(drift.b - drift.a).toFixed(1)} ${unit} since ${fmtD(drift.from)}`,
           p:`${drift.a.toFixed(1)} → ${drift.b.toFixed(1)} ${unit} over ${drift.n} passing runs, measured from ${drift.why}.${idx === 0 ? ' Daily QC checks change from the previous run only (±5 µs).' : ''}`, go});
     }
   }
@@ -150,7 +156,7 @@ function alertsFor(runs, key = state.sn) {
   for (const e of events) {
     const svc = e.find(x => x.svc), kinds = [...new Set(e.map(x => x.what))].join(' and ');
     out.push({sev:svc ? 'info' : 'warning', t:`Laser ${kinds} shift on ${fmtD(e[0].d)}: ${e.length} ${e.length > 1 ? 'values' : 'value'}`,
-      p:e.map(x => `${x.L} ${x.what} ${x.dl > 0 ? '+' : ''}${x.dl.toFixed(1)} ${x.unit}`).join(', ') + '. ' + stepNote(svc || e[0]) +
+      p:e.map(x => `${lname(x.L)} ${x.what} ${x.dl > 0 ? '+' : ''}${x.dl.toFixed(1)} ${x.unit}`).join(', ') + '. ' + stepNote(svc || e[0]) +
         (e.some(x => x.what === 'delay' && Math.abs(x.dl) > 5) ? ' CytoFLEX IFU (p. 5-2): QC changes the laser delay automatically when it moves more than 2 µs, and requires a manual laser delay adjustment when it moves more than 5 µs.' : ''), go:e[0].go});
   }
   // rCV close to its limit (>= 90% of it) in the last 10 runs of each type: one combined alert
@@ -215,7 +221,7 @@ const resWord = r => { const st = runStatus(r); return st.level === 'pass' ? 'Pa
 function failReason(r) {
   const chans = Object.entries(r.C).filter(([,c]) => !c[5]).map(([k]) => k);
   if (Object.values(r.C).every(c => c[0] == null)) return 'no beads detected';
-  return chans.length ? chans.join(', ') : Object.entries(r.L).filter(([,l]) => !l[2]).map(([k]) => k + ' laser').join(', ') || 'failed';
+  return chans.length ? chans.join(', ') : Object.entries(r.L).filter(([,l]) => !l[2]).map(([k]) => lname(k) + ' laser').join(', ') || 'failed';
 }
 
 // ------------------------------------------------------------------ render: chips + page
@@ -260,7 +266,7 @@ function renderChips() {
   const kind = state.kind = cur ? (isSorter(cur.model) ? 'sorter' : 'analyzer') : state.kind || 'analyzer';
   const models = [...new Set(INSTRUMENTS.map(i => i.model))].filter(m => (isSorter(m) ? 'sorter' : 'analyzer') === kind);
   const count = k => INSTRUMENTS.filter(i => (isSorter(i.model) ? 'sorter' : 'analyzer') === k).length;
-  $('side').innerHTML = `<nav class="snav">${[['home', 'Home'], ['about', 'About'], ['help', 'Help'], ['future', 'Future'], ['add', 'Add QC data']].map(([p, l]) => `<button class="sitem" data-page="${p}" aria-current="${state.page === p}">${l}</button>`).join('')}</nav><div class="shead">Instrument QC</div><div class="seg kind" role="group" aria-label="Instrument type">${[['analyzer', 'Analyzers'], ['sorter', 'Sorters']].map(([k, l]) =>
+  $('side').innerHTML = `<nav class="snav">${[['home', 'Home'], ['about', 'About'], ['help', 'Help'], ['future', 'Future'], ['add', 'Add QC data'], ['bookit', 'Quick bookitlab']].map(([p, l]) => `<button class="sitem" data-page="${p}" aria-current="${state.page === p}">${l}</button>`).join('')}</nav><div class="shead">Instrument QC</div><div class="seg kind" role="group" aria-label="Instrument type">${[['analyzer', 'Analyzers'], ['sorter', 'Sorters']].map(([k, l]) =>
       `<button data-kind="${k}" aria-pressed="${k === kind}">${l} <small>${count(k)}</small></button>`).join('')}</div>` +
     models.map(m => {
       const list = INSTRUMENTS.filter(i => i.model === m);
@@ -276,6 +282,78 @@ function renderChips() {
     }).join('');
   $('side').querySelectorAll('details.sgrp').forEach(d => d.addEventListener('toggle', () => d.open ? openModels.add(d.dataset.model) : openModels.delete(d.dataset.model)));
 }
+// ---------- Quick bookitlab: shortcuts to bookitlab calendars, reservation lists and user pages ----------
+// Settings and the bookitlab instrument list are in data/bookit.json (instrument list refreshed by src/import_bookit.py).
+const BK = 'https://core.bookitlab.com/broad/';
+const bkCal = eids => `${BK}schedule/calendar?period=ThisWeek&eid=${eids.map(encodeURIComponent).join('%7C')}`;
+const bkRes = (eids, period, un = '') => `${BK}reservations?period=${encodeURIComponent(period || '')}&eid=${eids.map(encodeURIComponent).join('%7C')}&stid=&un=${encodeURIComponent(un)}&bid=&iid=&adg=&tr=&loan=`;
+let bookit = null;   // null = not loaded, false = load failed
+function bkMatch(i, f, rooms) {
+  const n = i.name.toLowerCase();
+  if (f.nameContains && !f.nameContains.some(k => n.includes(k.toLowerCase()))) return false;
+  if (f.category && i.category !== f.category) return false;
+  if (f.rooms) { const list = typeof f.rooms === 'string' ? rooms[f.rooms] || [] : f.rooms; if (!list.includes(i.room)) return false; }
+  return true;
+}
+function renderbookitlab() {
+  const sec = $('bookitsec');
+  if (bookit === null) {
+    sec.innerHTML = '<h2>Quick bookitlab</h2><p class="lbl">Loading…</p>';
+    fetch('data/bookit.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(d => { bookit = d; }, () => { bookit = false; }).then(() => { if (state.page === 'bookit') renderbookitlab(); });
+    return;
+  }
+  if (!bookit) { sec.innerHTML = '<h2>Quick bookitlab</h2><p class="lbl">bookitlab instrument list not available in this build.</p>'; return; }
+  const B = bookit, I = B.instruments || [], rooms = B.rooms || {};
+  const btn = (href, label, n, title = '') => `<a class="bkbtn" href="${esc(href)}" target="_blank" rel="noopener"${title ? ` title="${esc(title)}"` : ''}><b>${n}</b>${esc(label)}</a>`;
+  const cal = (B.calendar_groups || []).map(g => { const m = I.filter(i => bkMatch(i, g.filter || {}, rooms)); return m.length ? btn(bkCal(m.map(i => i.editId)), g.label, m.length, m.map(i => i.name).join('\n')) : ''; }).join('');
+  const res = (B.reservation_groups || []).map(g => { const e = g.eids || I.filter(i => bkMatch(i, g.filter || {}, rooms)).map(i => i.editId); return e.length ? btn(bkRes(e, g.period || 'TodayTomorrow'), g.label + (g.period === 'TodayTomorrow' || !g.period ? ' (today and tomorrow)' : ''), e.length) : ''; }).join('');
+  const cats = {};
+  for (const i of I) (cats[i.category || 'Uncategorized'] ||= []).push(i);
+  const catNames = Object.keys(cats).sort((a, b) => (b.startsWith('Flow Cytometry') - a.startsWith('Flow Cytometry')) || a.localeCompare(b));
+  const list = catNames.map(c => `<details class="bkcat"${c.startsWith('Flow Cytometry') ? ' open' : ''}><summary>${esc(c)}<small>${cats[c].length}</small>${btn(bkCal(cats[c].map(i => i.editId)), 'Open all', cats[c].length)}</summary>` +
+    cats[c].map(i => `<div class="bkinst" data-q="${esc((i.name + ' ' + c + ' ' + i.room).toLowerCase())}"><label><input type="checkbox" class="bkchk" data-eid="${esc(i.editId)}"><span>${esc(i.name)}${i.room ? ` <small>· Room ${esc(i.room)}</small>` : ''}</span></label><a href="${esc(bkCal([i.editId]))}" target="_blank" rel="noopener">Calendar</a></div>`).join('') + '</details>').join('');
+  const look = (id, title, desc, label) => `<div class="mc"><h4 style="margin:0 0 4px">${title}</h4><p class="lbl">${desc}</p><div class="bkrow"><input type="text" id="${id}" placeholder="Broad username" autocomplete="off" spellcheck="false"><a class="bkbtn plain" id="${id}-go" href="#" target="_blank" rel="noopener" aria-disabled="true">${label}</a></div></div>`;
+  sec.innerHTML = `<div class="bk"><h2>Quick bookitlab</h2>
+    <p class="lbl">Shortcuts to bookitlab (core.bookitlab.com). Links open in a new tab; bookitlab sign-in required. Instrument list from ${esc(B.source || 'bookitlab')}, ${I.length} instruments.</p>
+    <h3>Calendars: this week</h3><p class="lbl">Hover a button to see the instruments it includes.</p><div class="bkrow">${cal || '<span class="lbl">No calendar groups configured.</span>'}</div>
+    <h3>Reservations</h3><div class="bkrow">${res || '<span class="lbl">No reservation groups configured.</span>'}</div>
+    <h3>User lookup</h3><div class="bklook">
+      ${look('bk-train', 'Training approval', 'Opens the bookitlab training page for a user, to add an approval.', 'Open training page')}
+      ${look('bk-co', 'Cost object', 'Opens the reservation history for a user, which lists the cost objects used.', 'Open reservation history')}
+    </div>
+    ${(B.links || []).length ? `<h3>Links</h3><div class="bkrow">${B.links.map(l => `<a class="bkbtn plain" href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a>`).join('')}</div>` : ''}
+    <h3>Instruments</h3><p class="lbl">Select instruments to open their calendars together, or open one category.</p>
+    <div class="bkbar"><input type="search" id="bk-q" placeholder="Search name, category or room" aria-label="Search instruments">
+      <button class="dlbtn" id="bk-exp">Expand all</button><button class="dlbtn" id="bk-col">Collapse all</button>
+      <a class="bkbtn" id="bk-open" href="#" target="_blank" rel="noopener" aria-disabled="true"><b>0</b>Open selected</a><button class="dlbtn" id="bk-clr">Clear</button></div>
+    <div id="bk-list">${list}</div><p class="lbl" id="bk-none" hidden>No matching instruments.</p></div>`;
+  const sel = () => {
+    const e = [...sec.querySelectorAll('.bkchk:checked')].map(c => c.dataset.eid), a = $('bk-open');
+    a.querySelector('b').textContent = e.length; a.href = e.length ? bkCal(e) : '#'; a.setAttribute('aria-disabled', !e.length);
+  };
+  sec.querySelectorAll('.bkchk').forEach(c => c.addEventListener('change', sel));
+  $('bk-clr').onclick = () => { sec.querySelectorAll('.bkchk:checked').forEach(c => { c.checked = false; }); sel(); };
+  const cats$ = () => sec.querySelectorAll('details.bkcat');
+  $('bk-exp').onclick = () => cats$().forEach(d => { if (!d.hidden) d.open = true; });
+  $('bk-col').onclick = () => cats$().forEach(d => { d.open = false; });
+  $('bk-q').oninput = e => {
+    const q = e.target.value.toLowerCase().trim(); let any = false;
+    cats$().forEach(d => {
+      let vis = false;
+      d.querySelectorAll('.bkinst').forEach(r => { const m = !q || r.dataset.q.includes(q); r.hidden = !m; vis ||= m; });
+      d.hidden = !vis; if (vis) { any = true; if (q) d.open = true; }
+    });
+    $('bk-none').hidden = any;
+  };
+  const user = (id, url) => $(id).oninput = e => { const u = e.target.value.trim(), a = $(id + '-go'); a.href = u ? url(u) : '#'; a.setAttribute('aria-disabled', !u); };
+  user('bk-train', u => `${BK}usertraining?un=${encodeURIComponent(u)}`);
+  user('bk-co', u => bkRes([], '', u));
+  sec.querySelectorAll('details.bkcat summary .bkbtn').forEach(a => a.addEventListener('click', e => e.stopPropagation()));
+}
+
+// bookitlab schedule for the current week (eid = registry bookit_edit_id; format from the bookitlab quick-reservations page)
+const bookitLink = i => i.bookit ? ` · <a class="bookit" href="https://core.bookitlab.com/broad/schedule/calendar?period=ThisWeek&amp;eid=${encodeURIComponent(i.bookit)}" target="_blank" rel="noopener">bookitlab</a>` : '';
 const where = i => [i.room && 'Room ' + i.room, i.building && '(' + i.building + ')'].filter(Boolean).join(' ');
 
 function render() {
@@ -283,7 +361,9 @@ function render() {
   $('aboutsec').hidden = state.page !== 'about';
   $('helpsec').hidden = state.page !== 'help';
   $('futuresec').hidden = state.page !== 'future';
-  if (['about', 'help', 'future', 'add'].includes(state.page)) { renderChips(); $('view').innerHTML = ''; $('svcsec').hidden = true; return; }
+  $('bookitsec').hidden = state.page !== 'bookit';
+  if (state.page === 'bookit') renderbookitlab();
+  if (['about', 'help', 'future', 'add', 'bookit'].includes(state.page)) { renderChips(); $('view').innerHTML = ''; $('svcsec').hidden = true; return; }
   if (state.page === 'home' || !state.sn) { state.page = 'home'; renderHome(); return; }
   const inst = instOf(state.sn);
   state.model = inst.model;
@@ -297,7 +377,7 @@ function render() {
       ? `Drop ${esc(inst.nick)}'s .qcr files in the box above, or anywhere on the page.${inst.serial ? '' : ' Serial number not in registry; instrument must be selected on first drop.'}`
       : /MA900|SH800/.test(inst.model) ? `No sorter logs loaded. Source: Sony software logs (<code>Logs\\Cell Sorter Software *.log</code> on the instrument PC), loaded by the import script.`
       : `QC file format for ${esc(inst.model)} not yet supported. No data.`;
-    $('view').innerHTML = `<div class="panel empty"><p class="lbl">${esc(inst.model)} · ${esc(where(inst))}</p><h2>No QC data for ${esc(inst.nick)} yet</h2><p>${how}</p></div>`;
+    $('view').innerHTML = `<div class="panel empty"><p class="lbl">${esc(inst.model)} · ${esc(where(inst))}${bookitLink(inst)}</p><h2>No QC data for ${esc(inst.nick)} yet</h2><p>${how}</p></div>`;
     return;
   }
   const last = runs[runs.length-1];
@@ -309,7 +389,7 @@ function render() {
   $('view').innerHTML = `
   <div class="hero">
     <div class="panel readout">
-      <p class="lbl">${esc(inst.model)} · ${esc(where(inst))}</p>
+      <p class="lbl">${esc(inst.model)} · ${esc(where(inst))}${bookitLink(inst)}</p>
       <h2>${esc(inst.nick)}</h2>
       <div class="state ${last.ok ? '' : runStatus(last).level === 'caution' ? 'cau' : 'bad'}">${runStatus(last).word}</div>
       <p>Latest QC · ${esc(fmtDT(last.date))}</p>
@@ -329,76 +409,26 @@ function render() {
   </div>
 
   <nav class="tabs" id="tabs" role="tablist"></nav>
-  <section class="panel" data-tab="Trend">
+  <section class="panel" data-tab="Detectors">
     <div class="head stack">
-      <div><h2 id="ljtitle"></h2><p class="lbl" id="ljsub"></p></div>
-      <div class="controls">
-        <select id="metric" aria-label="Metric">
-          <option value="delay">Laser delay (µs)</option><option value="power">Laser power (mW)</option>
-          <option value="gain">Gain</option><option value="mdiff">Median vs target (%)</option><option value="rcv">rCV (%)</option>
-        </select>
-        <select id="ch" aria-label="Channel or laser"></select>
-        ${rangeCtl('range')}
-      </div>
+      <div><h2>Detectors and lasers</h2><p class="lbl">One point per QC run. Red points: channel or laser outside the CytoFLEX QC limits in that run. Dashed red lines: QC limits (median within ±5% of target; rCV limit per channel). Vertical lines: service records.</p></div>
+      <div class="controls">${rangeCtl('range')}</div>
     </div>
-    <div class="chart"><svg id="lj" height="340" role="img" aria-label="Levey-Jennings trend plot"></svg></div>
-    <div class="legend" id="ljleg"></div>
+    <div class="seg" id="lasersel" aria-label="Laser" style="display:inline-flex;margin:4px 0 6px">${cytoGroups(runs).map(g => `<button data-laser="${esc(g.g)}" aria-pressed="false">${laserColor(g.g) ? `<i class="ldot" style="background:${laserColor(g.g)}"></i>` : ''}${esc(lname(g.g))}</button>`).join('')}</div>
+    <div id="dgrid"></div>
+    <div class="legend">${MINI_LEGEND}</div>
   </section>
-
-  <section class="panel" data-tab="Channels">
-    <div class="head"><div><h2 id="heattitle">Last 40 QC days, every channel</h2><p class="lbl">Median vs bead lot target (%). Limit is ±5%. Outlined cells failed. A whole laser shifting together points to the laser, not one detector.</p></div></div>
-    <div class="chart scroll"><svg id="heat" role="img" aria-label="Heatmap of median versus target by channel and day"></svg></div>
-    <div class="legend" id="heatleg"></div>
-  </section>
-
-  <section class="panel" data-tab="Lasers">
-      <div class="head stack"><div><h2>Lasers</h2><p class="lbl" id="lasersub"></p></div><div class="controls">${rangeCtl('lrange')}</div></div>
-      <div class="lhead"><span></span><span>Power (mW)</span><span>Delay (µs)</span></div>
-      <div class="lasers" id="lasers"></div>
-    </section>
     <section class="panel" data-tab="Run log">
       <div class="head"><div><h2>Recent runs</h2><p class="lbl" id="logsub">Latest 25, newest first</p></div><button class="dlbtn" data-dl>Download CSV (all runs)</button></div>
       <div class="scroll"><table class="stack" id="log"><thead><tr><th>When</th><th>Beads</th><th>Result</th><th>Notes</th></tr></thead><tbody></tbody></table></div>
-    </section>`;
-  $('metric').value = state.metric;
-  fillChannels();
-  renderLasers(runs);
+    </section>${pcHealthHTML(inst)}`;
   renderLog(runs);
   view.alerts = alerts;
+  setCytoGrid(runs);
   setupTabs();
-  requestAnimationFrame(() => { drawLJ(); drawHeat(); drawSparks(); });
 }
 const view = {alerts:[]};
 
-function channelsFor(runs, metric) {
-  if (metric === 'delay' || metric === 'power') {
-    const s = new Set(); runs.forEach(r => Object.keys(r.L).forEach(k => s.add(k)));
-    return LASER_ORDER.filter(l => s.has(l)).concat([...s].filter(l => !LASER_ORDER.includes(l)));
-  }
-  const s = new Set(); runs.forEach(r => Object.keys(r.C).forEach(k => s.add(k)));
-  const order = ['Scatter', ...LASER_ORDER, 'Other'];
-  return [...s].filter(c => metric !== 'rcv' || (c !== 'FSC' && c !== 'SSC'))
-    .sort((a,b) => order.indexOf(laserOf(a)) - order.indexOf(laserOf(b)));
-}
-function fillChannels() {
-  const runs = runsBySn[state.sn] || [];
-  const chans = channelsFor(runs, state.metric);
-  if (!chans.includes(state.ch)) state.ch = chans[0];
-  $('ch').innerHTML = chans.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
-  $('ch').value = state.ch;
-}
-
-// ------------------------------------------------------------------ LJ chart
-function seriesFor(runs) {
-  const m = state.metric, ch = state.ch, out = [];
-  for (const r of runs) {
-    let v = null, lim = null;
-    if (m === 'delay' || m === 'power') { const l = r.L[ch]; if (l) v = l[m === 'delay' ? 0 : 1]; }
-    else { const c = r.C[ch]; if (c) { v = m === 'gain' ? c[0] : m === 'mdiff' ? c[2] : c[3]; if (m === 'rcv') lim = c[4]; } }
-    if (v != null && !Number.isNaN(v)) out.push({r, v, lim});
-  }
-  return out;
-}
 function niceTicks(a, b, n = 5) {
   if (a === b) { a -= 1; b += 1; }
   const step0 = (b - a) / n, mag = 10 ** Math.floor(Math.log10(step0));
@@ -436,326 +466,152 @@ function rangeWindow(first, end) {
 }
 const isCustom = () => state.range === 'custom';
 
-// ------------------------------------------------------------------ Levey-Jennings limits + Westgard rules
-// The history is split into segments at service records (and, for CytoFLEX, bead lot changes). Each segment's mean
-// and SD come from its first LJ_BASE passing runs (the baseline) and stay fixed for the rest of the segment, as on a
-// clinical Levey-Jennings chart. Westgard rules are evaluated on passing runs, in order, within each segment.
-const LJ_BASE = 20, LJ_MIN = 5;
-// Which metrics are control measurements (LJ limits + Westgard) and which are not. side 'up' = only increases are
-// a problem (CVs), so rules on the low side are ignored. 'off' = instrument setting or controlled value: no LJ.
-const LJ_CFG = {
-  gain:{}, delay:{}, power:{}, rcv:{side:'up'},
-  mdiff:{off:'Median vs target is held near 0 by the automatic gain adjustment, so it is not an independent measurement. The acceptance criterion is the vendor ±5% limit (Trend tab).'},
-  hp:{side:'up'}, fl:{},
-  lp:{off:'MA900 laser output is held constant by Automatic Power Control, so it is a regulated value: ±3 SD limits would flag changes too small to matter. A drop on the Trend tab means the laser can no longer reach its set power.'},
-  sh:{off:'Sheath pressure is held at a set point by the regulator (SD about 0.06 kPa), so ±3 SD limits are narrower than any meaningful change. Shown on the Trend tab.'},
-  dr:{off:'Drop drive is a setting chosen by droplet calibration for each chip, not a control measurement.'},
-  drv:{off:'Drive during sorts is set by break-off feedback, not a control measurement. Large min–max ranges within a sort indicate unstable break-off (Trend tab).'},
-  ck:{off:'Drop clock is a setting chosen at calibration, not a control measurement.'},
-  bo:{off:'Break-off position is a setting chosen at calibration, not a control measurement.'},
-  sd:{off:'Sort delay is a setting chosen by calibration for each chip, not a control measurement.'},
-  df:{off:'Side-stream deflection is a setting chosen by side-stream calibration, not a control measurement.'},
-  amb:{off:'Room temperature is an environmental reading, not a control measurement.'},
-};
-const WG_RULES = {'1-3s':'1 run beyond ±3 SD', '2-2s':'2 consecutive runs beyond the same ±2 SD limit', 'R-4s':'2 consecutive runs on opposite sides beyond ±2 SD',
-  '4-1s':'4 consecutive runs beyond the same ±1 SD limit', '10x':'10 consecutive runs on the same side of the mean'};
-function ljAnalyze(series, {date, ok, lot, resets, side}) {
-  const P = series.map(p => ({...p})), segs = [];
-  let cur = null, ri = 0;
-  P.forEach((p, i) => {
-    const d = date(p); let why = null;
-    while (ri < resets.length && resets[ri] <= d) { why = 'service record ' + fmtD(resets[ri]); ri++; }
-    if (!cur) why = why || 'start of data';
-    else if (!why && lot && lot(p) !== lot(P[i - 1])) why = 'bead lot ' + lot(p);
-    if (why) { cur = {why, from:d, pts:[]}; segs.push(cur); }
-    cur.pts.push(p); p.seg = cur;
-  });
-  segs.forEach((g, i) => {
-    g.to = i < segs.length - 1 ? segs[i + 1].from : null;
-    // one QC result per calendar day (the last passing run): repeats after a failure are not independent results
-    const byDay = new Map(); for (const p of g.pts.filter(ok)) byDay.set(date(p).toDateString(), p);
-    const good = [...byDay.values()], base = good.slice(0, LJ_BASE);
-    if (base.length < LJ_MIN) return;
-    good.forEach(p => p.daily = true);
-    g.n = base.length; g.mu = mean(base.map(p => p.v)); g.s = sd(base.map(p => p.v)); g.baseTo = date(base[base.length - 1]);
-    base.forEach(p => p.base = true);
-    if (!(g.s > 0)) return;
-    for (const p of g.pts) p.z = (p.v - g.mu) / g.s;
-    const z = [];
-    for (const p of good) {
-      p.z = (p.v - g.mu) / g.s; z.push(p.z); p.rules = [];
-      const last = k => z.slice(-k), all = (k, f) => z.length >= k && last(k).every(f);
-      if (Math.abs(p.z) > 3) p.rules.push('1-3s');
-      if (all(2, x => x > 2) || all(2, x => x < -2)) p.rules.push('2-2s');
-      if (z.length >= 2) { const [a, b] = last(2); if ((a > 2 && b < -2) || (a < -2 && b > 2)) p.rules.push('R-4s'); }
-      if (all(4, x => x > 1) || all(4, x => x < -1)) p.rules.push('4-1s');
-      if (all(10, x => x > 0) || all(10, x => x < 0)) p.rules.push('10x');
-      if (side === 'up' && p.z < 0) p.rules = p.rules.filter(r => r === 'R-4s');   // a lower CV is not a fault
-    }
-  });
-  return {P, segs};
-}
-// Draw segment limits (±1/±2 SD bands, mean, ±3 SD lines) clipped to [x0,x1]; labels on the right for the last one.
-// Trend tab: a single band from the mean and SD of the runs on screen (visualization only, no rules).
-const isLJ = () => curTab === 'Levey-Jennings';
-function ljOff(cfg, svg, titleId, subId, legId, label) {
-  svg.innerHTML = ''; svg.setAttribute('height', 0);
-  $(titleId).textContent = `${label}: Levey-Jennings not applied`;
-  $(subId).textContent = cfg.off + ' Levey-Jennings limits and Westgard rules are applied to control measurements only.';
-  $(legId).innerHTML = '';
-}
-function windowSeg(pts, ok, date) {
-  const base = pts.filter(ok).length >= 2 ? pts.filter(ok) : pts, vals = base.map(p => p.v);
-  const g = {mu:mean(vals), s:sd(vals), n:vals.length, from:date(pts[0]), to:null, why:'range'};
-  if (g.s > 0) pts.forEach(p => p.z = (p.v - g.mu) / g.s);
-  return [g];
-}
-function ljLimits(svg, segs, X, Y, a, b, xr, lj = true) {
-  const vis = segs.filter(g => g.mu != null && g.s > 0 && g.from <= b && (!g.to || g.to > a));
-  vis.forEach((g, i) => {
-    const xa = X(Math.max(+g.from, +a)), xb = X(g.to ? Math.min(+g.to, +b) : +b), w = Math.max(0, xb - xa);
-    el('rect', {x:xa, y:Y(g.mu + 2 * g.s), width:w, height:Math.max(0, Y(g.mu - 2 * g.s) - Y(g.mu + 2 * g.s)), fill:'var(--band)'}, svg);
-    el('rect', {x:xa, y:Y(g.mu + g.s), width:w, height:Math.max(0, Y(g.mu - g.s) - Y(g.mu + g.s)), fill:'var(--sd1)'}, svg);
-    el('line', {x1:xa, x2:xb, y1:Y(g.mu), y2:Y(g.mu), stroke:'var(--mute)', 'stroke-width':1.5}, svg);
-    if (lj) for (const k of [3, -3]) el('line', {x1:xa, x2:xb, y1:Y(g.mu + k * g.s), y2:Y(g.mu + k * g.s), stroke:'var(--mute)', 'stroke-width':1, 'stroke-dasharray':'5 4'}, svg);
-    if (lj && i === vis.length - 1) for (const k of [3, 2, 1, 0, -1, -2, -3]) {
-      const t = el('text', {x:xr + 6, y:Y(g.mu + k * g.s) + 4, 'font-size':11, fill:'var(--mute)'}, svg);
-      t.textContent = k ? (k > 0 ? '+' : '−') + Math.abs(k) + ' SD' : 'Mean';
-    }
-  });
-  return vis;
-}
-function ljYRange(vals, segs, k = 3.2) {
-  let lo = Math.min(...vals), hi = Math.max(...vals);
-  for (const g of segs) { lo = Math.min(lo, g.mu - k * g.s); hi = Math.max(hi, g.mu + k * g.s); }
-  return [lo, hi];
-}
-function ljSummary(pts, vis, dp, word = 'passing runs') {
-  const cnt = {}; for (const p of pts) for (const r of p.rules || []) cnt[r] = (cnt[r] || 0) + 1;
-  const g = vis[vis.length - 1];
-  const base = g ? `Current baseline: first ${g.n} QC days (${word}; last passing result of each day) after ${g.why} (${fmtD(g.from)}–${fmtD(g.baseTo)}), mean ${g.mu.toFixed(dp + 1)}, SD ${g.s.toFixed(dp + 1)}.` : 'No baseline in this range (fewer than ' + LJ_MIN + ' passing runs, or SD 0).';
-  const wg = Object.keys(cnt).length ? 'Westgard rule violations in range: ' + Object.keys(WG_RULES).filter(k => cnt[k]).map(k => `${k} ×${cnt[k]}`).join(', ') + '.' : 'No Westgard rule violations in range.';
-  return `Limits are reset at each ${vis.length && vis.some(x => /lot/.test(x.why)) ? 'service record and bead lot change' : 'service record'}. ${base} ${wg}`;
-}
-function ljTip(p, dp) {
-  if (p.z == null) return '';
-  if (isLJ() && !p.daily && !(p.r && !p.r.ok)) return `<br>${esc(p.z >= 0 ? '+' : '−')}${esc(Math.abs(p.z).toFixed(1))} SD from baseline mean<br>Repeat run that day: not counted for Westgard rules`;
-  return `<br>${esc(p.z >= 0 ? '+' : '−')}${esc(Math.abs(p.z).toFixed(1))} SD from baseline mean${p.base ? ' (baseline run)' : ''}` +
-    (p.rules && p.rules.length ? '<br><b>Westgard:</b> ' + p.rules.map(r => esc(r + ' (' + WG_RULES[r] + ')')).join('<br>') : '');
-}
-const LJ_LEGEND = `<span><i class="sw" style="background:var(--sd1)"></i>±1 SD</span><span><i class="sw" style="background:var(--band)"></i>±2 SD</span>` +
-  `<span><i style="background:var(--mute);height:2px;width:16px"></i>Baseline mean</span><span><i style="border-top:1.5px dashed var(--mute);height:0;width:16px;background:none"></i>±3 SD</span>` +
-  `<span><i style="background:var(--panel);border:2px solid var(--trace);border-radius:50%;width:8px;height:8px"></i>Beyond ±2 SD</span>` +
-  `<span><i style="background:var(--warn);border:2px solid var(--ink);border-radius:50%;width:8px;height:8px"></i>Westgard rule violation</span>`;
-function ljDot(svg, x, y, p) {
-  const viol = p.rules && p.rules.length, out2 = p.z != null && Math.abs(p.z) > 2;
-  if (viol) return el('circle', {cx:x, cy:y, r:5, fill:'var(--warn)', stroke:'var(--ink)', 'stroke-width':1.5}, svg);
-  return el('circle', {cx:x, cy:y, r:out2 ? 4.5 : 3.5, fill:out2 ? 'var(--panel)' : 'var(--trace)', stroke:'var(--trace)', 'stroke-width':out2 ? 2 : 0}, svg);
-}
-
-function drawLJ() {
-  const svg = $('lj'); if (!svg) return;
-  const runs = runsBySn[state.sn] || [];
-  const resets = markersFor(state.sn).filter(m => m.user && !m.clean).map(m => m.date).sort((x, y) => x - y);
-  const LJ = isLJ(), cfg = LJ_CFG[state.metric] || {};
-  svg.setAttribute('height', 340);
-  if (LJ && cfg.off) { ljOff(cfg, svg, 'ljtitle', 'ljsub', 'ljleg', `${state.ch} ${{delay:'delay', power:'power', gain:'gain', mdiff:'median vs target', rcv:'rCV'}[state.metric]}`); return; }
-  let {P:all, segs} = LJ ? ljAnalyze(seriesFor(runs), {date:p => p.r.date, ok:p => p.r.ok, lot:p => p.r.lot, resets, side:cfg.side}) : {P:seriesFor(runs).map(p => ({...p})), segs:[]};
-  const end = runs.length ? runs[runs.length-1].date : new Date();
-  const [ra, rb] = rangeWindow(runs.length ? runs[0].date : end, end);
-  const pts = all.filter(p => p.r.date >= ra && p.r.date <= rb);
+// ------------------------------------------------------------------ trend charts (D21)
+// Plain trend plots, one metric per chart, after UMGCC InstrumentQC: one point per run over time, out-of-limit points
+// in red, vendor QC limits as dashed red lines, service records as vertical lines. No SD bands or Westgard rules
+// (Westgard rules are described on the Future page).
+const fmtTick = t => Math.abs(t) >= 10000 ? +(t / 1000).toFixed(1) + 'k' : String(t);
+const mid = (...p) => p.join('-').replace(/[^A-Za-z0-9_-]/g, '_');
+// Laser colours (approximate emission colour; text shades checked for contrast in light and dark mode).
+const LASER_VAR = {UV:'--las-uv', NUV:'--las-uv', Violet:'--las-violet', Blue:'--las-blue', Yellow:'--las-yellow', Red:'--las-red', IR:'--las-ir', Scatter:'--las-scatter'};
+const laserColor = g => LASER_VAR[g] ? `var(${LASER_VAR[g]})` : '';
+const nmLaser = nm => { nm = +nm; return nm < 380 ? 'UV' : nm < 450 ? 'Violet' : nm < 530 ? 'Blue' : nm < 600 ? 'Yellow' : nm < 700 ? 'Red' : 'IR'; };
+const cellHTML = (id, title, color) => `<div class="mc" id="mc-${id}"><div class="mch"><b${color ? ` style="color:${color}"` : ''}>${esc(title)}</b><span class="lbl" id="mv-${id}"></span></div><svg id="ms-${id}" height="160" role="img" aria-label="${esc(title)} trend"></svg></div>`;
+const MINI_LEGEND = `<span><i style="background:var(--trace);border-radius:50%;width:8px;height:8px"></i>Within limits</span>`
+  + `<span><i style="background:var(--alarm);border-radius:50%;width:10px;height:10px"></i>Outside QC limits in that run</span>`
+  + `<span><i style="background:none;border-top:1.5px dashed var(--alarm);height:0;width:18px;border-radius:0"></i>QC limit</span>`
+  + `<span><i style="background:none;border-left:1.5px solid var(--ink);height:12px;width:0;border-radius:0"></i>Service record</span>`
+  + `<span><i style="background:none;border-left:1.5px dashed var(--mute);height:12px;width:0;border-radius:0"></i>Inferred service (from QC data)</span>`;
+// Sorter legend: the Sony logs give no per-metric acceptance limits, so points are successful calibrations only;
+// failed calibration sessions are marked on the axis. Service lines come from the service-record spreadsheet.
+const SORTER_LEGEND = (sorts) => `<span><i style="background:var(--trace);border-radius:50%;width:8px;height:8px"></i>${sorts ? 'Successful calibration (or median drive per sort)' : 'Successful calibration'}</span>`
+  + (sorts ? `<span><i style="background:var(--line);width:3px;height:12px;border-radius:0"></i>Min–max drive per sort</span>` : '')
+  + `<span><i style="background:none;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:8px solid var(--alarm);width:0;height:0;border-radius:0"></i>Failed calibration session</span>`
+  + `<span><i style="background:none;border-left:1.5px solid var(--ink);height:12px;width:0;border-radius:0"></i>Service record (service spreadsheet)</span>`;
+function miniChart(svg, o) {
   svg.innerHTML = '';
-  const W = svg.clientWidth || 800, H = 340, ml = 52, mr = LJ ? 50 : 12, mt = 24, mb = 44;
-  const unit = {delay:'µs', power:'mW', gain:'', mdiff:'%', rcv:'%'}[state.metric];
-  const mname = {delay:'delay', power:'power', gain:'gain', mdiff:'median vs target', rcv:'rCV'}[state.metric];
-  if (pts.length < 2) { $('ljtitle').textContent = `${state.ch} ${mname}: not enough data in this range`; $('ljsub').textContent = ''; $('ljleg').innerHTML = ''; return; }
-  // title states the finding: start vs now
-  const pp = pts.filter(p => p.r.ok).length >= 4 ? pts.filter(p => p.r.ok) : pts;
-  const first = median(pp.slice(0, 10).map(p => p.v)), now = median(pp.slice(-10).map(p => p.v));
-  const dp = Math.abs(now) >= 100 ? 0 : 1;
-  const d = now - first;
-  $('ljtitle').textContent = `${state.ch} ${mname}: ${now.toFixed(dp)}${unit ? ' ' + unit : ''} now, ${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(dp)} since ${fmtD(pts[0].r.date)}`;
-
-  const limits = state.metric === 'mdiff' ? [-5, 5] : state.metric === 'rcv' ? [Math.max(...pts.map(p => p.lim || 0))] : [];
-  const t0 = pts[0].r.date.getTime(), t1 = end.getTime();
-  if (!LJ) segs = windowSeg(pts, p => p.r.ok, p => p.r.date);
-  const segsIn = segs.filter(g => g.mu != null && g.s > 0 && g.from <= end && (!g.to || g.to > pts[0].r.date));
-  let [lo, hi] = ljYRange(pts.map(p => p.v), segsIn, LJ ? 3.2 : 2.2);
-  for (const l of limits) { lo = Math.min(lo, l); hi = Math.max(hi, l); }
-  const pad = (hi - lo) * 0.06 || 1; lo -= pad; hi += pad;
-  const X = t => ml + (t - t0) / Math.max(1, t1 - t0) * (W - ml - mr);
-  const Y = v => mt + (hi - v) / (hi - lo) * (H - mt - mb);
-
-  // grid + y ticks
-  for (const v of niceTicks(lo, hi)) {
-    el('line', {x1:ml, x2:W-mr, y1:Y(v), y2:Y(v), stroke:'var(--grid)', 'stroke-width':1}, svg);
-    const tx = el('text', {x:ml-8, y:Y(v)+4, 'text-anchor':'end'}, svg); tx.textContent = v;
+  const W = svg.clientWidth || 360, H = +svg.getAttribute('height') || 160, ml = 44, mr = 8, mt = 16, mb = 22;
+  const pts = o.pts.filter(p => p.d >= o.a && p.d <= o.b);
+  if (!pts.length) { el('text', {x:W / 2, y:H / 2, 'text-anchor':'middle', fill:'var(--mute)', 'font-size':12}, svg).textContent = 'No data in this range'; return null; }
+  let lo = Math.min(...pts.map(p => p.lo ?? p.v)), hi = Math.max(...pts.map(p => p.hi ?? p.v));
+  for (const l of o.limits || []) { lo = Math.min(lo, l.v); hi = Math.max(hi, l.v); }
+  if (hi - lo < 1e-9) { const e = Math.abs(hi) * 0.05 || 1; lo -= e; hi += e; }
+  const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+  const X = d => ml + (d - o.a) / Math.max(1, o.b - o.a) * (W - ml - mr), Y = v => mt + (hi - v) / (hi - lo) * (H - mt - mb);
+  for (const t of niceTicks(lo, hi, 4)) {
+    if (t < lo || t > hi) continue;
+    el('line', {x1:ml, x2:W - mr, y1:Y(t), y2:Y(t), stroke:'var(--grid)'}, svg);
+    el('text', {x:ml - 6, y:Y(t) + 4, 'text-anchor':'end', fill:'var(--mute)', 'font-size':11}, svg).textContent = fmtTick(t);
   }
-  const vis = ljLimits(svg, segs, X, Y, pts[0].r.date, end, W - mr, LJ);
-  const g0 = segs[0];
-  $('ljsub').textContent = `${pts.length} runs. Change since ${fmtD(pts[0].r.date)}: median of the last 10 passing runs minus median of the first 10 in this range. ` +
-    (LJ ? ljSummary(pts, vis, dp) : `Bands are mean ±1 and ±2 SD of passing runs in this range (mean ${g0.mu.toFixed(dp + 1)}, SD ${g0.s.toFixed(dp + 1)}). Fixed baseline limits and Westgard rules: Levey-Jennings tab.`);
-  for (const l of limits) {
-    el('line', {x1:ml, x2:W-mr, y1:Y(l), y2:Y(l), stroke:'var(--alarm)', 'stroke-width':1.5, 'stroke-dasharray':'6 4'}, svg);
-    const tx = el('text', {x:ml + 6, y:Y(l)-5}, svg); tx.textContent = 'QC limit ' + l + (unit === '%' ? '%' : '');
-  }
-  // x ticks: months
   const months = [];
-  const dd = new Date(pts[0].r.date.getFullYear(), pts[0].r.date.getMonth() + 1, 1);
-  while (dd <= end) { months.push(new Date(dd)); dd.setMonth(dd.getMonth() + 1); }
-  const every = Math.ceil(months.length / Math.max(2, Math.floor((W - ml) / 80)));
+  for (let m = new Date(o.a.getFullYear(), o.a.getMonth() + 1, 1); m <= o.b; m = new Date(m.getFullYear(), m.getMonth() + 1, 1)) months.push(m);
+  const every = Math.ceil(months.length / Math.max(2, Math.floor((W - ml - mr) / 52)));
+  el('line', {x1:ml, x2:W - mr, y1:H - mb, y2:H - mb, stroke:'var(--line)'}, svg);
   months.forEach((m, i) => {
     if (i % every) return;
-    el('line', {x1:X(m), x2:X(m), y1:H-mb, y2:H-mb+5, stroke:'var(--mute)'}, svg);
-    const tx = el('text', {x:X(m), y:H-mb+20, 'text-anchor':'middle'}, svg);
-    tx.textContent = m.toLocaleDateString(undefined, {month:'short'}) + (m.getMonth() === 0 || i === 0 ? ' ' + String(m.getFullYear()).slice(2) : '');
+    el('line', {x1:X(m), x2:X(m), y1:H - mb, y2:H - mb + 4, stroke:'var(--mute)'}, svg);
+    el('text', {x:X(m), y:H - 6, 'text-anchor':'middle', fill:'var(--mute)', 'font-size':11}, svg).textContent =
+      m.toLocaleDateString(undefined, {month:'short'}) + (m.getMonth() === 0 || i === 0 ? ' ' + String(m.getFullYear()).slice(2) : '');
   });
-  // service markers (inferred + user)
-  const marks = markersFor(state.sn).filter(m => m.date >= pts[0].r.date && m.date <= end);
-  for (const m of marks) {
-    const x = X(m.date.getTime());
-    el('line', {x1:x, x2:x, y1:mt-6, y2:H-mb, stroke:m.user ? 'var(--ink)' : 'var(--mute)', 'stroke-width':1.5, 'stroke-dasharray':m.user ? '' : '2 3'}, svg);
-    const tri = el('path', {d:`M${x-6},${mt-14} L${x+6},${mt-14} L${x},${mt-6} Z`, fill:m.user ? 'var(--ink)' : 'var(--mute)'}, svg);
-    tri.dataset.tip = `<b>${esc(fmtD(m.date))}</b><br>${esc(m.note)}${m.extra ? '<br>' + esc(m.extra) : ''}`;
+  for (const l of o.limits || []) {
+    el('line', {x1:ml, x2:W - mr, y1:Y(l.v), y2:Y(l.v), stroke:'var(--alarm)', 'stroke-width':1.25, 'stroke-dasharray':'5 4'}, svg);
+    el('text', {x:W - mr - 2, y:Y(l.v) - 3, 'text-anchor':'end', fill:'var(--alarm)', 'font-size':10}, svg).textContent = l.label;
   }
-  // trace
-  el('path', {d:pts.map((p,i) => (i ? 'L' : 'M') + X(p.r.date.getTime()).toFixed(1) + ',' + Y(p.v).toFixed(1)).join(''), fill:'none', stroke:'var(--trace)', 'stroke-width':1.5, 'stroke-linejoin':'round', opacity:.55}, svg);
-  for (const p of pts) {
-    if (p.r.ok) ljDot(svg, X(p.r.date.getTime()), Y(p.v), p);
-    else el('circle', {cx:X(p.r.date.getTime()), cy:Y(p.v), r:5.5, fill:'var(--alarm)', stroke:'var(--panel)', 'stroke-width':2}, svg);
+  for (const m of o.marks || []) {
+    if (m.date < o.a || m.date > o.b) continue;
+    const x = X(m.date);
+    el('line', {x1:x, x2:x, y1:mt - 4, y2:H - mb, stroke:m.user ? 'var(--ink)' : 'var(--mute)', 'stroke-width':1.25, 'stroke-dasharray':m.user ? '' : '2 3'}, svg);
+    el('path', {d:`M${x - 5},${mt - 11} L${x + 5},${mt - 11} L${x},${mt - 4} Z`, fill:m.user ? 'var(--ink)' : 'var(--mute)'}, svg).dataset.tip =
+      `<b>${m.user ? 'Service' : 'Inferred service'} ${esc(fmtD(m.date))}</b><br>${esc(m.note || '')}${m.extra ? '<br>' + esc(m.extra) : ''}`;
   }
-  // bead lot strip
-  const lots = [...new Set(pts.map(p => p.r.lot))];
-  const ly = H - 14;
-  const xs = pts.map(p => X(p.r.date.getTime()));
-  pts.forEach((p, i) => {
-    const a = i ? (xs[i-1] + xs[i]) / 2 : ml, b = i < pts.length - 1 ? (xs[i] + xs[i+1]) / 2 : W - mr;
-    el('rect', {x:a, y:ly, width:Math.max(1, b - a), height:10, fill:LOT_COLORS[lots.indexOf(p.r.lot) % 8]}, svg);
-  });
-  // hover layer
-  const hit = el('rect', {x:ml, y:mt, width:W-ml-mr, height:H-mt-mb+30, fill:'transparent'}, svg);
-  const cross = el('line', {y1:mt, y2:H-mb, stroke:'var(--mute)', 'stroke-width':1, visibility:'hidden'}, svg);
+  for (const f of o.fails || []) {
+    if (f.d < o.a || f.d > o.b) continue;
+    const x = X(f.d);
+    el('path', {d:`M${x - 4},${H - mb} L${x + 4},${H - mb} L${x},${H - mb - 7} Z`, fill:'var(--alarm)'}, svg).dataset.tip = f.tip;
+  }
+  for (const p of pts) if (p.lo != null) el('line', {x1:X(p.d), x2:X(p.d), y1:Y(p.lo), y2:Y(p.hi), stroke:'var(--line)', 'stroke-width':2}, svg);
+  el('path', {d:pts.map((p, i) => (i ? 'L' : 'M') + X(p.d).toFixed(1) + ',' + Y(p.v).toFixed(1)).join(''), fill:'none', stroke:'var(--trace)', 'stroke-width':1.25, opacity:.45}, svg);
+  for (const p of pts) el('circle', p.bad ? {cx:X(p.d), cy:Y(p.v), r:4, fill:'var(--alarm)', stroke:'var(--panel)', 'stroke-width':1.5} : {cx:X(p.d), cy:Y(p.v), r:2.75, fill:'var(--trace)'}, svg);
+  const xs = pts.map(p => X(p.d));
+  const hit = el('rect', {x:ml, y:mt, width:W - ml - mr, height:Math.max(1, H - mt - mb - 8), fill:'transparent'}, svg);
+  const cross = el('line', {y1:mt, y2:H - mb, stroke:'var(--mute)', 'stroke-width':1, visibility:'hidden'}, svg);
   hit.addEventListener('pointermove', e => {
-    const bx = svg.getBoundingClientRect(); const mx = e.clientX - bx.left;
-    let best = 0, bd = 1e9; xs.forEach((x, i) => { const dd2 = Math.abs(x - mx); if (dd2 < bd) { bd = dd2; best = i; } });
-    const p = pts[best];
+    const mx = e.clientX - svg.getBoundingClientRect().left;
+    let best = 0, bd = 1e9; xs.forEach((x, i) => { const d = Math.abs(x - mx); if (d < bd) { bd = d; best = i; } });
     cross.setAttribute('x1', xs[best]); cross.setAttribute('x2', xs[best]); cross.setAttribute('visibility', 'visible');
-    showTip(e, `<b>${esc(fmtDT(p.r.date))}</b><br>${esc(state.ch)} ${esc(mname)}: <b>${esc(p.v.toFixed(dp+1))}${unit ? ' ' + esc(unit) : ''}</b>${ljTip(p, dp)}<br>Beads: ${esc(p.r.lot)}<br>${p.r.ok ? 'QC passed' : 'QC failed: ' + esc(failReason(p.r))}`);
+    showTip(e, pts[best].tip);
   });
   hit.addEventListener('pointerleave', () => { cross.setAttribute('visibility', 'hidden'); hideTip(); });
-
-  $('ljleg').innerHTML = `<span><i style="background:var(--trace);border-radius:50%;width:10px"></i>Passed</span><span><i style="background:var(--alarm);border-radius:50%;width:10px"></i>Failed</span>${LJ ? LJ_LEGEND : SD_LEGEND}<span><i style="background:none;border-top:2px dotted var(--mute);height:0"></i>Inferred event</span><span><i style="background:none;border-top:2px solid var(--ink);height:0"></i>Service record</span>`
-    + `<span style="flex-basis:100%;height:0"></span><span>Bead lot:</span>` + lots.map((l, i) => `<span><i style="background:${LOT_COLORS[i % 8]}"></i>${esc(l)}</span>`).join('');
+  return pts;
 }
-
-// ------------------------------------------------------------------ heatmap
-// Legend items shared by both trend charts: bands drawn as outlined swatches, plus mean line and the open circle.
-const SD_LEGEND = `<span><i class="sw" style="background:var(--sd1)"></i>±1 SD band</span><span><i class="sw" style="background:var(--band)"></i>±2 SD band</span>`
-  + `<span><i style="background:none;border-top:1.5px solid var(--mute);height:0;width:18px;border-radius:0"></i>Mean</span>`
-  + `<span><i style="background:var(--panel);border:2px solid var(--trace);border-radius:50%;width:10px;height:10px;box-sizing:border-box"></i>Outside ±2 SD</span>`;
-function divColor(v) {
-  // blue (low) - gray - red (high), clamped at ±6%
-  const t = Math.max(-1, Math.min(1, v / 6));
-  const mid = getComputedStyle(document.body).getPropertyValue('--mid').trim() || '#efefef';
-  const hex = h => [1,3,5].map(i => parseInt(h.slice(i, i+2), 16));
-  const m = /^#[0-9a-f]{6}$/i.test(mid) ? hex(mid) : [239,239,239];
-  const end = t < 0 ? hex('#1b64be') : hex('#c8291e');
-  const k = Math.abs(t);
-  return `rgb(${m.map((c, i) => Math.round(c + (end[i] - c) * k)).join(',')})`;
-}
-function drawHeat() {
-  const svg = $('heat'); if (!svg) return;
-  const runs = runsBySn[state.sn] || [];
-  // one column per QC day: last daily-QC run + last IR run of that day
-  const byDay = new Map();
-  for (const r of runs) {
-    const k = r.t.slice(0, 10);
-    const o = byDay.get(k) || {date:r.date, C:{}, runs:[]};
-    o.runs.push(r);
-    for (const [ch, c] of Object.entries(r.C)) if (c[0] != null) o.C[ch] = {c, r};
-    byDay.set(k, o);
+// Draw every chart of the visible tab (charts on hidden tabs are drawn when their tab is shown).
+function drawMinis() {
+  for (const m of view.minis || []) {
+    const svg = $('ms-' + m.id); if (!svg || svg.closest('[hidden]')) continue;
+    const o = m.build(), pts = miniChart(svg, o), v = $('mv-' + m.id);
+    if (v) v.textContent = pts && pts.length ? `latest ${pts[pts.length - 1].v.toFixed(o.dp)}${o.unit ? ' ' + o.unit : ''}` : '';
   }
-  const [ha, hb] = rangeWindow(runs.length ? runs[0].date : new Date(), runs.length ? runs[runs.length - 1].date : new Date());
-  const days = isCustom() ? [...byDay.values()].filter(d => d.date >= ha && d.date <= hb).slice(-150) : [...byDay.values()].slice(-40);
-  if ($('heattitle')) $('heattitle').textContent = isCustom() ? `${days.length} QC days, ${fmtD(ha)} – ${fmtD(hb)}, every channel` : 'Last 40 QC days, every channel';
-  const chans = channelsFor(runs, 'mdiff');
-  svg.innerHTML = '';
-  const lw = 124, cw = Math.max(14, Math.min(26, ((svg.parentElement.clientWidth || 800) - lw) / days.length)), ch = 18, top = 6;
-  const W = lw + cw * days.length, H = top + ch * chans.length + 30;
-  svg.setAttribute('width', W); svg.setAttribute('height', H); svg.style.width = W + 'px';
-  let prevLaser = null;
-  chans.forEach((c, j) => {
-    const y = top + j * ch;
-    const L = laserOf(c);
-    if (L !== prevLaser && j) el('line', {x1:0, x2:W, y1:y, y2:y, stroke:'var(--panel)', 'stroke-width':3}, svg);
-    prevLaser = L;
-    const tx = el('text', {x:lw - 8, y:y + 13, 'text-anchor':'end'}, svg); tx.textContent = c;
-    days.forEach((d, i) => {
-      const cell = d.C[c];
-      const x = lw + i * cw;
-      if (!cell) { el('rect', {x:x+1, y:y+1, width:cw-2, height:ch-2, fill:'none', stroke:'var(--grid)'}, svg); return; }
-      const v = cell.c[2];
-      const r = el('rect', {x:x+1, y:y+1, width:cw-2, height:ch-2, rx:2, fill:v == null ? 'var(--grid)' : divColor(v),
-        stroke:cell.c[5] ? 'none' : 'var(--alarm)', 'stroke-width':cell.c[5] ? 0 : 2.5}, svg);
-      r.dataset.tip = `<b>${esc(c)} · ${esc(fmtDT(cell.r.date))}</b><br>Median ${v == null ? 'n/a' : (v > 0 ? '+' : '') + esc(v.toFixed(2)) + '% vs target'}<br>Gain ${esc(cell.c[0])}${cell.c[3] != null ? ' · rCV ' + esc(cell.c[3].toFixed(2)) + '%' : ''}<br>Bead lot ${esc(cell.r.lot)}<br>${cell.c[5] ? 'Passed' : '<b>Failed</b>'}`;
-    });
-  });
-  days.forEach((d, i) => {
-    if (i % 5 && i !== days.length - 1) return;
-    const tx = el('text', {x:lw + i * cw + cw / 2, y:H - 10, 'text-anchor':i === days.length - 1 ? 'end' : 'middle'}, svg);
-    tx.textContent = d.date.toLocaleDateString(undefined, {month:'short', day:'numeric'});
-  });
-  $('heatleg').innerHTML = [-6,-3,0,3,6].map(v => `<span><i style="background:${divColor(v)}"></i>${v > 0 ? '+' : ''}${v}%${Math.abs(v) === 6 ? ' or more' : ''}</span>`).join('') + `<span><i style="background:none;outline:2.5px solid var(--alarm);outline-offset:-2px"></i>Failed</span>`;
+  const S = SORTERS[state.sn];
+  if (S && $('stime') && !$('stime').closest('[hidden]')) { const [a, b] = sRange(S); drawTimeline(S, a, b); }
+}
+function flashCell(id) {
+  requestAnimationFrame(() => { const c = $('mc-' + id); if (!c) return; c.scrollIntoView({behavior:'smooth', block:'center'}); c.classList.add('flash'); setTimeout(() => c.classList.remove('flash'), 1800); });
 }
 
-// ------------------------------------------------------------------ lasers + log
-function renderLasers(runs) {
-  const [a, b] = rangeWindow(runs[0].date, runs[runs.length - 1].date);
-  const passing = runs.filter(r => r.ok && r.date >= a && r.date <= b);
-  const k = Math.max(1, Math.min(10, Math.floor(passing.length / 2)));
-  $('lasersub').textContent = passing.length >= 2
-    ? `${fmtD(a)} – ${fmtD(b)} · ${passing.length} passing runs. Number after each value = change from start to end of the range: median of the last ${k} runs minus median of the first ${k}.`
-    : `Fewer than 2 passing runs between ${fmtD(a)} and ${fmtD(b)}.`;
-  const lasers = channelsFor(runs, 'power');
-  $('lasers').innerHTML = lasers.map(L => {
-    const v = passing.filter(r => r.L[L]);
-    const cell = idx => {
-      const vals = v.map(r => r.L[L][idx]).filter(x => x != null);
-      if (vals.length < 2) return '<div class="spark"></div>';
-      const a = median(vals.slice(0, k)), b = median(vals.slice(-k)), d = b - a;
-      const flag = idx === 0 ? Math.abs(d) >= 2.5 : a > 0 && -d / a >= 0.03;
-      return `<div class="spark"><svg class="sp" data-l="${esc(L)}" data-i="${idx}" height="34"></svg><span class="v">${esc(vals[vals.length-1].toFixed(idx ? 0 : 1))}</span> <span class="d ${flag ? 'flag' : ''}">${d >= 0 ? '+' : '−'}${esc(Math.abs(d).toFixed(1))}</span></div>`;
-    };
-    return `<div class="lrow"><span class="nm"><span class="dot" style="background:${LASER_COLOR[L] || '#888'}"></span>${esc(L)}</span>${cell(1)}${cell(0)}</div>`;
-  }).join('');
+// CytoFLEX Detectors tab: one group per laser (plus Scatter). Each group: laser power and delay, then one row per
+// detector with gain | median vs target | rCV.
+function cytoGroups(runs) {
+  const chs = new Set(), las = new Set();
+  for (const r of runs) { Object.keys(r.C).forEach(c => chs.add(c)); Object.keys(r.L).forEach(l => las.add(l)); }
+  return [...LASER_ORDER, 'Scatter', 'Other'].map(g => ({g, laser:las.has(g) ? g : null, chs:[...chs].filter(c => laserOf(c) === g)})).filter(x => x.laser || x.chs.length);
 }
-function drawSparks() {
-  const all = runsBySn[state.sn] || []; if (!all.length || !$('lasers')) return;
-  const [ra, rb] = rangeWindow(all[0].date, all[all.length - 1].date);
-  const runs = all.filter(r => r.ok && r.date >= ra && r.date <= rb);
-  document.querySelectorAll('svg.sp').forEach(svg => {
-    const L = svg.dataset.l, idx = +svg.dataset.i;
-    const pts = runs.filter(r => r.L[L] && r.L[L][idx] != null).map(r => [r.date.getTime(), r.L[L][idx]]);
-    svg.innerHTML = '';
-    if (pts.length < 2) return;
-    const W = svg.clientWidth || 200, H = 34;
-    const lo = Math.min(...pts.map(p => p[1])), hi = Math.max(...pts.map(p => p[1]));
-    const t0 = pts[0][0], t1 = pts[pts.length-1][0];
-    const X = t => 2 + (t - t0) / Math.max(1, t1 - t0) * (W - 4), Y = v => 3 + (hi - v) / Math.max(1e-9, hi - lo) * (H - 6);
-    el('path', {d:pts.map((p, i) => (i ? 'L' : 'M') + X(p[0]).toFixed(1) + ',' + Y(p[1]).toFixed(1)).join(''), fill:'none', stroke:'var(--trace)', 'stroke-width':1.5}, svg);
-    svg.dataset.tip = `<b>${esc(L)} ${idx ? 'power' : 'delay'}</b><br>Range ${esc(lo.toFixed(idx ? 0 : 1))} to ${esc(hi.toFixed(idx ? 0 : 1))} ${idx ? 'mW' : 'µs'}<br>Click to open in the trend plot`;
-    svg.style.cursor = 'pointer';
-    svg.onclick = () => { state.metric = idx ? 'power' : 'delay'; state.ch = L; $('metric').value = state.metric; fillChannels(); drawLJ(); $('lj').scrollIntoView({behavior:'smooth', block:'center'}); };
-  });
+function setCytoGrid(runs) {
+  const gr = cytoGroups(runs);
+  if (!gr.some(x => x.g === state.laser)) state.laser = gr.length ? gr[0].g : '';
+  document.querySelectorAll('#lasersel button').forEach(b => b.setAttribute('aria-pressed', b.dataset.laser === state.laser));
+  const G = gr.find(x => x.g === state.laser), minis = [];
+  view.minis = minis;
+  if (!G) { $('dgrid').innerHTML = ''; return; }
+  const win = () => { const end = runs.length ? runs[runs.length - 1].date : new Date(); return rangeWindow(runs.length ? runs[0].date : end, end); };
+  const tipOf = (r, title, v, unit, dp, bad) => `<b>${esc(fmtDT(r.date))}</b><br>${esc(title)}: <b>${esc(v.toFixed(dp))}${unit ? ' ' + esc(unit) : ''}</b>${bad ? ' (outside QC limit)' : ''}<br>Beads: ${esc(r.lot)}<br>${r.ok ? 'QC passed' : 'QC failed: ' + esc(failReason(r))}`;
+  const col = laserColor(G.g);
+  const add = (id, title, unit, dp, get, limitsOf) => {
+    minis.push({id, build:() => {
+      const [a, b] = win(), pts = [];
+      for (const r of runs) { const g = get(r); if (!g || g.v == null || Number.isNaN(g.v)) continue; pts.push({d:r.date, v:g.v, bad:g.bad, tip:tipOf(r, title, g.v, unit, dp, g.bad)}); }
+      return {pts, a, b, marks:markersFor(state.sn), limits:limitsOf ? limitsOf(runs.filter(r => r.date >= a && r.date <= b)) : [], dp, unit};
+    }});
+    return cellHTML(id, title, col);
+  };
+  let html = '';
+  if (G.laser) {
+    const L = G.laser;
+    html += `<h3 class="mhead" style="color:${col}">${esc(lname(L))} laser</h3><div class="mgrid">`
+      + add(mid('L', L, 'power'), `${lname(L)} laser power`, 'mW', 1, r => r.L[L] && {v:r.L[L][1], bad:r.L[L][2] === 0})
+      + add(mid('L', L, 'delay'), `${lname(L)} laser delay`, 'µs', 1, r => r.L[L] && {v:r.L[L][0], bad:r.L[L][2] === 0}) + '</div>';
+  }
+  if (G.chs.length) {
+    const scatter = G.g === 'Scatter';
+    html += `<h3 class="mhead" style="color:${col}">${G.g === 'Scatter' ? 'Scatter' : esc(lname(G.g)) + ' laser'} detectors</h3><div class="mgrid mcols"><span>Gain</span><span>Median vs target (%)</span><span>${scatter ? '' : 'rCV (%)'}</span></div><div class="mgrid">`;
+    for (const ch of G.chs) {
+      html += add(mid('C', ch, 'gain'), `${ch} gain`, '', 0, r => r.C[ch] && {v:r.C[ch][0], bad:r.C[ch][5] === 0})
+        + add(mid('C', ch, 'mdiff'), `${ch} median vs target`, '%', 1, r => r.C[ch] && {v:r.C[ch][2], bad:r.C[ch][5] === 0}, () => [{v:5, label:'+5%'}, {v:-5, label:'−5%'}])
+        + (scatter ? '<div></div>' : add(mid('C', ch, 'rcv'), `${ch} rCV`, '%', 2, r => r.C[ch] && {v:r.C[ch][3], bad:r.C[ch][5] === 0},
+            rs => { const lim = Math.max(0, ...rs.map(r => (r.C[ch] && r.C[ch][4]) || 0)); return lim ? [{v:lim, label:'limit ' + lim + '%'}] : []; }));
+    }
+    html += '</div>';
+  }
+  $('dgrid').innerHTML = html;
+  drawMinis();
 }
-// ------------------------------------------------------------------ CSV download (full history of one instrument)
+
 function csvCell(v) { if (v == null) return ''; const t = String(v); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; }
 function cytoCSV(sn) {
   const runs = runsBySn[sn] || [], inst = instOf(sn) || {};
   const chs = [...new Set(runs.flatMap(r => Object.keys(r.C || {})))], las = [...new Set(runs.flatMap(r => Object.keys(r.L || {})))];
   const head = ['datetime', 'instrument', 'serial', 'result', 'bead_lot', 'bead_expiry',
     ...chs.flatMap(c => [`${c}_gain`, `${c}_median`, `${c}_median_vs_target_pct`, `${c}_rcv_pct`, `${c}_rcv_limit_pct`]),
-    ...las.flatMap(l => [`${l}_laser_delay_us`, `${l}_laser_power_mw`])];
+    ...las.flatMap(l => [`${LASER_NM[l] ? LASER_NM[l] + 'nm' : l}_laser_delay_us`, `${LASER_NM[l] ? LASER_NM[l] + 'nm' : l}_laser_power_mw`])];
   const rows = runs.map(r => [r.t, inst.nick, r.sn || inst.serial, runStatus(r).level, r.lot, r.exp,
     ...chs.flatMap(c => { const x = (r.C || {})[c] || []; return [x[0], x[1], x[2], x[3], x[4]]; }),
     ...las.flatMap(l => { const x = (r.L || {})[l] || []; return [x[0], x[1]]; })]);
@@ -799,7 +655,7 @@ function renderLog(runs) {
 // ------------------------------------------------------------------ section tabs
 // Panels in #view marked data-tab, plus the service record (#svcsec, outside #view), one shown at a time.
 // The chosen tab is kept when switching instruments if the new page has it.
-let curTab = 'Trend';
+let curTab = 'Detectors';
 
 // ------------------------------------------------------------------ notes + Claude summary
 // notes/<id>  {key, text, cat, at (event time, ISO), created (ISO), by (viewer id)}. Shared with everyone who can
@@ -892,7 +748,7 @@ function instrumentContext(sn) {
     }
     const lasers = [...new Set(runs.flatMap(r => Object.keys(r.L || {})))];
     out.push('', 'Laser delay (µs) and power (mW), monthly median of passing runs:');
-    for (const L of lasers) out.push(`${L}: ` + byMonth(runs.filter(r => r.ok && r.L[L]), r => r.date, since).map(([m, rs]) => `${m} ${f1(median(rs.map(r => r.L[L][0])))}/${f1(median(rs.map(r => r.L[L][1])))}`).join(', '));
+    for (const L of lasers) out.push(`${lname(L)} laser: ` + byMonth(runs.filter(r => r.ok && r.L[L]), r => r.date, since).map(([m, rs]) => `${m} ${f1(median(rs.map(r => r.L[L][0])))}/${f1(median(rs.map(r => r.L[L][1])))}`).join(', '));
     const ok = runs.filter(r => r.ok && !isIR(r)), recent = ok.slice(-10), old = ok.filter(r => r.date < new Date(end - 90 * DAY) && r.date >= new Date(end - 180 * DAY));
     out.push('', 'Channels: latest gain, gain change vs 3–6 months ago (%), latest rCV % (limit):');
     for (const ch of [...new Set(recent.flatMap(r => Object.keys(r.C)))]) {
@@ -956,7 +812,7 @@ ${ctx}`;
 
 function setupTabs() {
   if (!$('notessec')) { $('view').insertAdjacentHTML('beforeend', notesHTML()); renderNotes(); }
-  const names = [...$('view').querySelectorAll('[data-tab]')].map(e => e.dataset.tab).flatMap(t => t === 'Trend' ? ['Trend', 'Levey-Jennings'] : [t]).concat('Service record');
+  const names = [...$('view').querySelectorAll('[data-tab]')].map(e => e.dataset.tab).concat('Service record');
   if (!names.includes(curTab)) curTab = names[0];
   const n = (serviceByKey[state.sn] || []).length;
   $('tabs').innerHTML = names.map(t => `<button role="tab" data-tabname="${esc(t)}" aria-selected="${t === curTab}">${esc(t)}${t === 'Service record' && n ? ` (${n})` : ''}${t === 'Notes' && (NOTES[state.sn] || []).length ? ` (${NOTES[state.sn].length})` : ''}</button>`).join('');
@@ -965,11 +821,10 @@ function setupTabs() {
 function showTab(t) {
   if (!$('tabs')) return;
   curTab = t;
-  const sec = t === 'Levey-Jennings' ? 'Trend' : t;   // the Levey-Jennings tab reuses the Trend panel and its controls
-  $('view').querySelectorAll('[data-tab]').forEach(e => e.hidden = e.dataset.tab !== sec);
+  $('view').querySelectorAll('[data-tab]').forEach(e => e.hidden = e.dataset.tab !== t);
   $('svcsec').hidden = t !== 'Service record';
   $('tabs').querySelectorAll('button').forEach(b => b.setAttribute('aria-selected', b.dataset.tabname === t));
-  requestAnimationFrame(() => { drawLJ(); drawHeat(); drawSparks(); drawSorter(); drawSorterHeat(); });
+  drawMinis();   // reading the chart width forces layout, so the newly shown tab can be drawn at once
 }
 document.addEventListener('click', e => { const b = e.target.closest('[data-tabname]'); if (b) { showTab(b.dataset.tabname); const sec = b.dataset.tabname === 'Service record' ? $('svcsec') : $('view').querySelector(`[data-tab="${b.dataset.tabname}"]`); } });
 
@@ -1017,7 +872,8 @@ function prepSorter(key, S) {
   }
   S.sessions = ss;
   S.end = new Date(Math.max(...S.cals.map(c => c.date), ...S.events.map(e => e.date), ...S.periods.map(p => p.dateE)));
-  S.sizes = Object.entries(S.cals.reduce((a, c) => (c.z && (a[c.z] = (a[c.z] || 0) + 1), a), {})).sort((a, b) => b[1] - a[1]).map(x => x[0]);
+  S.sizes = Object.entries(S.cals.reduce((a, c) => (c.z && (a[c.z] = (a[c.z] || 0) + 1), a), {})).sort((a, b) => b[1] - a[1]).map(x => x[0]);   // most used first (drift alerts use S.sizes[0])
+  S.sizeOrder = [...S.sizes].sort((a, b) => b - a);   // button order: largest nozzle first (130, 100, 70)
   SORTERS[key] = S;
 }
 function sorterStatus(i) {
@@ -1026,11 +882,6 @@ function sorterStatus(i) {
   return {ok:s.ok, date:s.start, word:s.ok ? 'Calibrated' : 'Calibration failed'};
 }
 const medianOf = a => median(a.filter(v => v != null && isFinite(v)));
-function sorterSeries(S, m) {
-  const ok = c => c.r === 'S' && c.z === sst.size;
-  if (m.periods) return S.periods.filter(p => p.z === sst.size && p.md != null).map(p => ({d:p.date, v:p.md, lo:p.mi, hi:p.ma, p}));
-  return S.cals.filter(ok).map(c => ({d:c.date, v:m.get(c, S), c})).filter(x => x.v != null && isFinite(x.v));
-}
 function sorterAlerts(S) {
   const out = [], end = S.end, ago = d => new Date(end - d * DAY);
   const last = S.sessions[S.sessions.length - 1];
@@ -1070,8 +921,8 @@ function sorterAlerts(S) {
 
 function renderSorter(inst) {
   const S = SORTERS[inst.sn];
-  if (!S.sizes.includes(sst.size)) sst.size = S.sizes[0] || '';
-  if (sorterChs(S).length && sst.ch >= sorterChs(S).length) sst.ch = 0;
+  if (!S.sizes.includes(sst.size)) sst.size = S.sizes.includes('100') ? '100' : S.sizes[0] || '';   // default 100 µm
+  const minis = [], detHTML = sorterGridHTML(S, 'det', minis), sortHTML = sorterGridHTML(S, 'sort', minis);
   const last = S.sessions[S.sessions.length - 1], lastGood = [...S.cals].reverse().find(c => c.r === 'S');
   const s30 = S.sessions.filter(s => s.start >= new Date(S.end - 30 * DAY));
   const lastP = S.periods[S.periods.length - 1];
@@ -1083,7 +934,7 @@ function renderSorter(inst) {
   $('view').innerHTML = `
   <div class="hero">
     <div class="panel readout">
-      <p class="lbl">${esc(inst.model)} cell sorter · ${esc(where(inst))}</p>
+      <p class="lbl">${esc(inst.model)} cell sorter · ${esc(where(inst))}${bookitLink(inst)}</p>
       <h2>${esc(inst.nick)}</h2>
       <div class="state ${last.ok ? '' : 'bad'}">${last.ok ? 'Calibrated' : 'Failed'}</div>
       <p>Latest calibration · ${esc(fmtDT(last.start))}${last.tries > 1 ? ` · ${last.tries} attempts` : ''}</p>
@@ -1105,27 +956,22 @@ function renderSorter(inst) {
   </div>
 
   <nav class="tabs" id="tabs" role="tablist"></nav>
-  <section class="panel" data-tab="Trend">
-    <div class="head stack">
-      <div><h2 id="sttitle"></h2><p class="lbl" id="stsub"></p></div>
-      <div class="controls">
-        <select id="smetric" aria-label="Metric">${SM.filter(m => !m.ma900 || S.model === 'MA900').map(m => `<option value="${m.k}">${esc(m.name)}</option>`).join('')}</select>
-        <select id="sch" aria-label="Channel"></select>
-        <div class="seg" id="ssize" aria-label="Chip size">${S.sizes.map(z => `<button data-z="${esc(z)}" aria-pressed="${z === sst.size}">${esc(z)} µm</button>`).join('')}</div>
-        ${rangeCtl('srange')}
-      </div>
-    </div>
-    <div class="chart"><svg id="strend" height="320" role="img" aria-label="Sorter calibration trend"></svg></div>
-    <div class="legend" id="stleg"></div>
-  </section>
-
   <section class="panel" data-tab="Detectors">
     <div class="head stack">
-      <div><h2 id="sheattitle">Detector bead means, last 40 calibrations</h2><p class="lbl" id="shsub"></p></div>
-      <div class="controls"><div class="seg" id="hsize" aria-label="Chip size">${S.sizes.map(z => `<button data-z="${esc(z)}" aria-pressed="${z === sst.size}">${esc(z)} µm</button>`).join('')}</div></div>
+      <div><h2>Detectors</h2><p class="lbl">Values at each successful calibration on the selected chip size: setup bead HP-CV, laser power and setup bead mean per detector. Red triangles: failed calibration sessions. Vertical lines: service records.</p></div>
+      <div class="controls"><div class="seg" id="ssize" aria-label="Chip size">${S.sizeOrder.map(z => `<button data-z="${esc(z)}" aria-pressed="${z === sst.size}">${esc(z)} µm</button>`).join('')}</div>${rangeCtl('srange')}</div>
     </div>
-    <div class="chart scroll"><svg id="sheat" role="img" aria-label="Heatmap of detector bead means by calibration"></svg></div>
-    <div class="legend" id="sheatleg"></div>
+    <div class="mgrid m4">${detHTML}</div>
+    <div class="legend">${SORTER_LEGEND(false)}</div>
+  </section>
+
+  <section class="panel" data-tab="Sorting">
+    <div class="head stack">
+      <div><h2>Sorting</h2><p class="lbl">Droplet and stream settings at each successful calibration on the selected chip size, drive during sorts (bar = min–max per sort), sheath pressure and room temperature. Red triangles: failed calibration sessions. Vertical lines: service records.</p></div>
+      <div class="controls"><div class="seg" id="hsize" aria-label="Chip size">${S.sizeOrder.map(z => `<button data-z="${esc(z)}" aria-pressed="${z === sst.size}">${esc(z)} µm</button>`).join('')}</div>${rangeCtl('srange2')}</div>
+    </div>
+    <div class="mgrid">${sortHTML}</div>
+    <div class="legend">${SORTER_LEGEND(true)}</div>
   </section>
 
   <section class="panel" data-tab="Errors and warnings">
@@ -1141,17 +987,53 @@ function renderSorter(inst) {
         const g = s.good;
         return `<tr><td>${esc(fmtDT(s.start))}</td><td>${esc(s.z || '-')} µm</td><td>${s.tries}</td><td class="res ${s.ok ? '' : 'bad'}">${s.ok ? 'Succeeded' : 'Failed at ' + esc(s.failedAt)}${s.errors.length ? `<br><span class="note">${esc(s.errors.join(', '))}</span>` : ''}</td><td>${g && g.ck ? esc((g.ck / 1000).toFixed(1)) + ' kHz / ' + esc(g.dr) : '-'}</td><td>${s.period ? esc((s.period.m / 60).toFixed(1)) + ' h · drive ' + esc(s.period.f) + ' → ' + esc(s.period.l) : '-'}</td></tr>`;
       }).join('')}</tbody></table></div>
-  </section>`;
-  $('smetric').value = sst.metric;
-  fillSorterChs(S);
+  </section>${pcHealthHTML(inst)}`;
+  view.minis = minis;
   setupTabs();
-  requestAnimationFrame(drawSorter);
 }
-function fillSorterChs(S) {
-  const chs = sorterChs(S), sel = $('sch');
-  sel.style.visibility = chs.length ? '' : 'hidden';   // keep its space so the other controls don't move
-  sel.innerHTML = chs.map((c, i) => `<option value="${i}">${esc(c)}${sMetric().k === 'lp' ? ' nm' : ''}</option>`).join('');
-  sel.value = String(sst.ch);
+// PC Health tab (placeholder): readout of the instrument PC, to be filled by the collection script once it exists.
+function pcHealthHTML(inst) {
+  return `<section class="panel" data-tab="PC health">
+    <div class="head"><div><h2>PC health</h2><p class="lbl">Instrument PC status for ${esc(inst.nick)}. No data: this readout will be filled by the collection script on the instrument PC (not yet deployed).</p></div></div>
+    <table class="about">
+      <tr><th>Planned item</th><th>Source on the instrument PC</th><th>Why it matters</th></tr>
+      <tr><td><b>Disk capacity and free space</b> (per drive)</td><td>Windows drive information</td><td>A full data drive stops acquisition and QC file writing; instrument software slows down when the system drive is nearly full.</td></tr>
+      <tr><td><b>Windows errors and warnings</b></td><td>Windows Event Log (System and Application)</td><td>Disk, USB, driver and application errors often precede software crashes or lost data.</td></tr>
+      <tr><td><b>Last restart and uptime</b></td><td>Windows</td><td>Long uptimes and pending restarts after updates are a common cause of instrument software problems.</td></tr>
+      <tr><td><b>Windows and instrument software versions</b></td><td>Windows; CytExpert / Cell Sorter Software</td><td>Version changes can change QC file formats and instrument behaviour; useful alongside service records.</td></tr>
+      <tr><td><b>QC data collection status</b></td><td>Collection script</td><td>Last successful copy and any copy errors, so missing QC data is noticed.</td></tr>
+    </table>
+    <p class="lbl" style="margin-top:8px">Collected read-only, together with the QC files, at each scheduled run. Requires the same IT approval as the collection script (see About).</p>
+  </section>`;
+}
+// Sorter charts. kind 'det': detector metrics; 'sort': droplet, stream and environment metrics.
+function sorterGridHTML(S, kind, minis) {
+  const win = () => sRange(S);
+  const fails = () => S.sessions.filter(x => !x.ok).map(f => ({d:f.start, tip:`<b>Calibration failed ${esc(fmtDT(f.start))}</b><br>At ${esc(f.failedAt)} · ${f.tries} attempt${f.tries > 1 ? 's' : ''}`}));
+  const add = (id, title, unit, dp, ptsOf, color) => { minis.push({id, build:() => { const [a, b] = win(); return {pts:ptsOf(), a, b, marks:markersFor(state.sn).filter(x => x.user), fails:fails(), dp, unit}; }}); return cellHTML(id, title, color); };
+  const cal = (get, title, unit, dp) => () => S.cals.filter(c => c.r === 'S' && c.z === sst.size).map(c => ({d:c.date, v:get(c), c})).filter(p => p.v != null && isFinite(p.v))
+    .map(p => ({...p, tip:`<b>${esc(fmtDT(p.d))}</b><br>${esc(title)}: <b>${esc(p.v.toFixed(dp))}${unit ? ' ' + esc(unit) : ''}</b><br>${esc(p.c.z)} µm chip ${esc(p.c.chip || '')}`}));
+  const sm = k => SM.find(x => x.k === k);
+  const one = (k, get) => { const m = sm(k); return add(mid('S', k), m.name, m.unit || '', m.dp, cal(get || m.get, m.name, m.unit || '', m.dp)); };
+  let html = '';
+  if (kind === 'det') {
+    html += one('hp');
+    if (S.model === 'MA900') for (const nm of Object.keys(Object.assign({}, ...S.cals.map(c => c.lp || {}))).sort()) {
+      const u = (S.cals.find(c => c.lu && c.lu[nm]) || {lu:{}}).lu[nm] || '';
+      html += add(mid('S', 'lp', nm), `${nm} nm laser power`, u, 0, cal(c => c.lp && c.lp[nm], `${nm} nm laser power`, u, 0), laserColor(nmLaser(nm)));
+    }
+    for (let i = 0; i < 12; i++) if (S.cals.some(c => c.fl && c.fl[i] != null)) html += add(mid('S', 'fl', i), `FL${i + 1} bead mean`, '', 0, cal(c => c.fl && c.fl[i], `FL${i + 1} bead mean`, '', 0));
+  } else {
+    html += one('dr');
+    html += add(mid('S', 'drv'), 'Drive during sorts', '', 1, () => S.periods.filter(p => p.z === sst.size && p.md != null).map(p => ({d:p.date, v:p.md, lo:p.mi, hi:p.ma,
+      tip:`<b>${esc(fmtDT(p.date))}</b><br>Median drive: <b>${esc(p.md.toFixed(1))}</b><br>Range ${esc(p.mi)}–${esc(p.ma)} · ${esc((p.m / 60).toFixed(1))} h sorting${p.u ? ` · ${esc(p.u)} unstable moments` : ''}`})));
+    html += one('ck') + one('bo') + one('sd');
+    (S.model === 'SH800' ? ['Left stream', 'Right stream'] : ['Far left', 'Left', 'Right', 'Far right']).forEach((nm, i) => {
+      html += add(mid('S', 'df', i), `Deflection ${nm}`, '', 0, cal(c => c.df && c.df[i], `Deflection ${nm}`, '', 0));
+    });
+    html += one('sh') + one('amb');
+  }
+  return html;
 }
 function sRange(S) {
   return rangeWindow(new Date(Math.min(...S.cals.map(c => c.date))), S.end);
@@ -1167,106 +1049,6 @@ function timeAxis(svg, X, a, b, y, H) {
     t.textContent = m.toLocaleDateString(undefined, {month:'short'}) + (m.getMonth() === 0 || i === 0 ? ' ' + String(m.getFullYear()).slice(2) : '');
   });
 }
-function drawSorter() {
-  const svg = $('strend'); if (!svg) return;
-  const S = SORTERS[state.sn], m = sMetric(); if (!S) return;
-  const [a, b] = sRange(S);
-  const resets = markersFor(state.sn).filter(x => x.user && !x.clean).map(x => x.date).sort((x, y) => x - y);
-  const LJ = isLJ(), cfg = LJ_CFG[m.k] || {};
-  svg.setAttribute('height', 320);
-  if (LJ && cfg.off) { ljOff(cfg, svg, 'sttitle', 'stsub', 'stleg', m.name); drawTimeline(S, a, b); return; }
-  let {segs, P} = LJ ? ljAnalyze(sorterSeries(S, m), {date:p => p.d, ok:() => true, lot:null, resets, side:cfg.side}) : {segs:[], P:sorterSeries(S, m).map(p => ({...p}))};
-  const pts = P.filter(p => p.d >= a && p.d <= b);
-  const unit = m.unitOf ? m.unitOf(S) : m.unit || '';
-  const chName = sorterChs(S)[sst.ch];
-  const label = m.name + (chName ? ' · ' + chName + (m.k === 'lp' ? ' nm' : '') : '');
-  svg.innerHTML = '';
-  const W = svg.clientWidth || 800, H = 320, ml = 56, mr = LJ ? 50 : 16, mt = 26, mb = 30;
-  if (pts.length < 2) {
-    $('sttitle').textContent = label; $('stsub').textContent = `Insufficient successful ${sst.size} µm calibrations in this range.`;
-    $('stleg').innerHTML = ''; drawTimeline(S, a, b); return;
-  }
-  const vals = pts.map(p => p.v);
-  if (!LJ) segs = windowSeg(pts, () => true, p => p.d);
-  const segsIn = segs.filter(g => g.mu != null && g.s > 0 && g.from <= b && (!g.to || g.to > a));
-  const [lo, hi] = ljYRange(pts.flatMap(p => [p.lo ?? p.v, p.hi ?? p.v]), segsIn, LJ ? 3.2 : 2.2);
-  const ticks = niceTicks(lo, hi, 5), y0 = Math.min(lo, ticks[0]), y1 = Math.max(hi, ticks[ticks.length - 1]);
-  const X = d => ml + (d - a) / Math.max(1, b - a) * (W - ml - mr), Y = v => mt + (1 - (v - y0) / (y1 - y0 || 1)) * (H - mt - mb);
-  const vis = ljLimits(svg, segs, X, Y, a, b, W - mr, LJ);
-  for (const t of ticks) { const tx = el('text', {x:ml - 8, y:Y(t) + 4, 'text-anchor':'end', fill:'var(--mute)', 'font-size':12}, svg); tx.textContent = t; }
-  timeAxis(svg, X, a, b, mt, H - mb);
-  // service markers (from the service spreadsheet) and failed sessions
-  for (const mk of markersFor(state.sn).filter(x => x.user && x.date >= a && x.date <= b)) {
-    const x = X(mk.date);
-    el('line', {x1:x, x2:x, y1:mt - 6, y2:H - mb, stroke:'var(--ink)', 'stroke-width':1.5}, svg);
-    el('path', {d:`M${x - 6},${mt - 14} L${x + 6},${mt - 14} L${x},${mt - 6} Z`, fill:'var(--ink)'}, svg).dataset.tip = `<b>Service ${esc(fmtD(mk.date))}</b><br>${esc(mk.note)}${mk.extra ? '<br>' + esc(mk.extra) : ''}`;
-  }
-  for (const f of S.sessions.filter(x => !x.ok && x.start >= a && x.start <= b)) {
-    const x = X(f.start);
-    el('path', {d:`M${x - 5},${H - mb + 1} L${x + 5},${H - mb + 1} L${x},${H - mb - 8} Z`, fill:'var(--alarm)'}, svg).dataset.tip = `<b>Calibration failed ${esc(fmtDT(f.start))}</b><br>At ${esc(f.failedAt)} · ${f.tries} attempt${f.tries > 1 ? 's' : ''}${f.errors.length ? '<br>' + esc(f.errors.join(', ')) : ''}`;
-  }
-  for (const p of pts) if (p.lo != null) el('line', {x1:X(p.d), x2:X(p.d), y1:Y(p.lo), y2:Y(p.hi), stroke:'var(--line)', 'stroke-width':2}, svg);
-  el('path', {d:pts.map((p, i) => (i ? 'L' : 'M') + X(p.d).toFixed(1) + ',' + Y(p.v).toFixed(1)).join(''), fill:'none', stroke:'var(--trace)', 'stroke-width':1.5, opacity:.5}, svg);
-  for (const p of pts) ljDot(svg, X(p.d), Y(p.v), p);
-  const hit = el('rect', {x:ml, y:mt, width:W - ml - mr, height:H - mt - mb - 10, fill:'transparent'}, svg);
-  const cross = el('line', {y1:mt, y2:H - mb, stroke:'var(--mute)', 'stroke-width':1, visibility:'hidden'}, svg);
-  const xs = pts.map(p => X(p.d));
-  hit.addEventListener('pointermove', e => {
-    const mx = e.clientX - svg.getBoundingClientRect().left;
-    let best = 0, bd = 1e9; xs.forEach((x, i) => { const d = Math.abs(x - mx); if (d < bd) { bd = d; best = i; } });
-    const p = pts[best]; cross.setAttribute('x1', xs[best]); cross.setAttribute('x2', xs[best]); cross.setAttribute('visibility', 'visible');
-    const extra = p.p ? `<br>Range ${esc(p.lo)}–${esc(p.hi)} · ${esc((p.p.m / 60).toFixed(1))} h sorting${p.p.u ? ` · ${esc(p.p.u)} unstable moments` : ''}` : p.c ? `<br>${esc(p.c.z)} µm chip ${esc(p.c.chip || '')}` : '';
-    showTip(e, `<b>${esc(fmtDT(p.d))}</b><br>${esc(m.short)}${chName ? ' ' + esc(chName) : ''}: <b>${esc(p.v.toFixed(m.dp))}${unit ? ' ' + esc(unit) : ''}</b>${ljTip(p, m.dp)}${extra}`);
-  });
-  hit.addEventListener('pointerleave', () => { cross.setAttribute('visibility', 'hidden'); hideTip(); });
-  const first = median(vals.slice(0, Math.min(10, vals.length))), lastv = median(vals.slice(-Math.min(10, vals.length)));
-  $('sttitle').textContent = `${label}: ${lastv.toFixed(m.dp)}${unit ? ' ' + unit : ''} now, ${lastv - first >= 0 ? '+' : '−'}${Math.abs(lastv - first).toFixed(m.dp)} since ${fmtD(pts[0].d)}`;
-  $('stsub').textContent = `${sst.size} µm chips · ${pts.length} ${m.periods ? 'sorts' : 'successful calibrations'}. Change since ${fmtD(pts[0].d)}: median of the last 10 ${m.periods ? 'sorts' : 'calibrations'} minus median of the first 10 in this range. ${LJ ? ljSummary(pts, vis, m.dp, m.periods ? 'sorts' : 'successful calibrations') : `Bands are mean ±1 and ±2 SD in this range (mean ${segs[0].mu.toFixed(m.dp + 1)}, SD ${segs[0].s.toFixed(m.dp + 1)}). Fixed baseline limits and Westgard rules: Levey-Jennings tab.`}${m.tip ? ' ' + m.tip : ''}`;
-  $('stleg').innerHTML = `<span><i style="background:var(--trace);border-radius:50%;width:10px"></i>${m.periods ? 'Median drive per sort' : 'Successful calibration'}</span>${m.periods ? '<span><i style="background:var(--line);width:3px"></i>Min–max per sort</span>' : ''}${LJ ? LJ_LEGEND : SD_LEGEND}<span><i style="background:var(--alarm);clip-path:polygon(50% 0,100% 100%,0 100%)"></i>Failed calibration</span><span><i style="background:none;border-top:2px solid var(--ink);height:0"></i>Service record</span>`;
-  drawTimeline(S, a, b);
-}
-
-// Detectors tab: one row per detector (and, on the MA900, per laser), one column per successful calibration on the
-// selected chip size. Cell = % difference from that row's median over the columns shown. Typical calibration-to-
-// calibration spread is 3–9 % (audit 2026-12-21), so the scale saturates at ±20 %.
-function drawSorterHeat() {
-  const svg = $('sheat'); if (!svg) return;
-  const S = SORTERS[state.sn]; if (!S) return;
-  const [ha, hb] = sRange(S), good = S.cals.filter(c => c.r === 'S' && c.z === sst.size && (c.fl || c.lp));
-  const cals = isCustom() ? good.filter(c => c.date >= ha && c.date <= hb).slice(-150) : good.slice(-40);
-  $('sheattitle').textContent = isCustom() ? `Detector bead means, ${fmtD(ha)} – ${fmtD(hb)}` : 'Detector bead means, last 40 calibrations';
-  svg.innerHTML = '';
-  if (!cals.length) { $('shsub').textContent = `No successful ${sst.size} µm calibrations with detector data.`; $('sheatleg').innerHTML = ''; return; }
-  const rows = [];
-  for (let i = 0; i < 12; i++) if (cals.some(c => c.fl && c.fl[i] > 0)) rows.push({name:'FL' + (i + 1), get:c => c.fl && c.fl[i] > 0 ? c.fl[i] : null, unit:''});
-  const nms = S.model === 'MA900' ? Object.keys(Object.assign({}, ...cals.map(c => c.lp || {}))).sort() : [];
-  nms.forEach((nm, k) => rows.push({name:nm + ' nm laser', get:c => c.lp && c.lp[nm] != null ? c.lp[nm] : null, unit:(cals.find(c => c.lu && c.lu[nm]) || {lu:{}}).lu[nm] === '%' ? '%' : ' mW', gap:k === 0}));
-  for (const r of rows) r.med = median(cals.map(r.get).filter(v => v != null));
-  const lw = 124, cw = Math.max(14, Math.min(28, ((svg.parentElement.clientWidth || 800) - lw) / cals.length)), ch = 20, top = 6;
-  const gaps = rows.filter(r => r.gap).length * 10, W = lw + cw * cals.length, H = top + ch * rows.length + gaps + 30;
-  svg.setAttribute('width', W); svg.setAttribute('height', H); svg.style.width = W + 'px';
-  let y = top;
-  for (const r of rows) {
-    if (r.gap) y += 10;
-    const tx = el('text', {x:lw - 8, y:y + 14, 'text-anchor':'end', 'font-size':13}, svg); tx.textContent = r.name;
-    cals.forEach((c, i) => {
-      const v = r.get(c), x = lw + i * cw;
-      if (v == null || !r.med) { el('rect', {x:x + 1, y:y + 1, width:cw - 2, height:ch - 2, fill:'none', stroke:'var(--grid)'}, svg); return; }
-      const dev = (v / r.med - 1) * 100;
-      el('rect', {x:x + 1, y:y + 1, width:cw - 2, height:ch - 2, rx:2, fill:divColor(dev * 6 / 20)}, svg).dataset.tip =
-        `<b>${esc(r.name)} · ${esc(fmtDT(c.date))}</b><br>${esc(Number(v).toFixed(0))}${esc(r.unit)} · ${dev > 0 ? '+' : ''}${esc(dev.toFixed(1))}% vs median (${esc(r.med.toFixed(0))}${esc(r.unit)})${c.chip ? '<br>Chip ' + esc(c.chip) : ''}`;
-    });
-    y += ch;
-  }
-  cals.forEach((c, i) => {
-    if (i % 5 && i !== cals.length - 1) return;
-    const tx = el('text', {x:lw + i * cw + cw / 2, y:H - 10, 'text-anchor':i === cals.length - 1 ? 'end' : 'middle', 'font-size':12, fill:'var(--mute)'}, svg);
-    tx.textContent = c.date.toLocaleDateString(undefined, {month:'short', day:'numeric'});
-  });
-  $('shsub').textContent = `Successful calibrations on ${sst.size} µm chips, ${fmtD(cals[0].date)} – ${fmtD(cals[cals.length - 1].date)}. Cell = % difference from that row's median over these ${cals.length} calibrations. A whole column off = that calibration (beads, chip); a row trending = that detector or its laser.`;
-  $('sheatleg').innerHTML = [-20, -10, 0, 10, 20].map(v => `<span><i style="background:${divColor(v * 6 / 20)}"></i>${v > 0 ? '+' : ''}${v}%${Math.abs(v) === 20 ? ' or more' : ''}</span>`).join('') + '<span><i style="background:none;outline:1px solid var(--grid)"></i>No data</span>';
-}
-
 function drawTimeline(S, a, b) {
   const svg = $('stime'); if (!svg) return;
   const rows = [['Calibrations', 'cal'], ...WCAT.map(([k]) => [k, k]), ['Service', 'svc']];
@@ -1381,21 +1163,21 @@ document.addEventListener('click', e => {
   const link = e.target.closest('[data-link]');
   if (link) { const sel = link.closest('.ask').querySelector('select'); link.disabled = true; linkSerial(link.dataset.link, sel.value); return; }
   const sz = e.target.closest('#ssize button, #hsize button');
-  if (sz) { sst.size = sz.dataset.z; document.querySelectorAll('#ssize button, #hsize button').forEach(b => b.setAttribute('aria-pressed', b.dataset.z === sst.size)); drawSorter(); drawSorterHeat(); return; }
-  const sr = e.target.closest('#srange button');
+  if (sz) { sst.size = sz.dataset.z; document.querySelectorAll('#ssize button, #hsize button').forEach(b => b.setAttribute('aria-pressed', b.dataset.z === sst.size)); drawMinis(); return; }
+  const lb = e.target.closest('#lasersel button');
+  if (lb) { state.laser = lb.dataset.laser; setCytoGrid(runsBySn[state.sn] || []); return; }
+  const sr = e.target.closest('#srange button, #srange2 button');
   if (sr) { setRange(sr.dataset.r); return; }
   const lr = e.target.closest('#lrange button');
   if (lr) { setRange(lr.dataset.r); return; }
   const sg = e.target.closest('[data-sgo]');
-  if (sg) { const a = (view.salerts || [])[+sg.dataset.sgo]; if (a && a.sgo) { Object.assign(sst, a.sgo); renderSorter(instOf(state.sn)); showTab('Trend'); requestAnimationFrame(() => $('strend').scrollIntoView({behavior:'smooth', block:'center'})); } return; }
+  if (sg) { const a = (view.salerts || [])[+sg.dataset.sgo]; if (a && a.sgo) { if (a.sgo.size) sst.size = a.sgo.size; renderSorter(instOf(state.sn)); showTab(['hp', 'fl', 'lp'].includes(a.sgo.metric) ? 'Detectors' : 'Sorting'); flashCell(mid('S', a.sgo.metric)); } return; }
   const r = e.target.closest('#range button');
   if (r) { setRange(r.dataset.r); return; }
   const go = e.target.closest('[data-go]');
-  if (go) { const a = view.alerts[+go.dataset.go]; if (a && a.go) { showTab('Trend'); Object.assign(state, a.go); $('metric').value = state.metric; fillChannels(); drawLJ(); $('lj').scrollIntoView({behavior:'smooth', block:'center'}); } return; }
+  if (go) { const a = view.alerts[+go.dataset.go]; if (a && a.go) { const L = a.go.metric === 'delay' || a.go.metric === 'power'; state.laser = L ? a.go.ch : laserOf(a.go.ch); showTab('Detectors'); setCytoGrid(runsBySn[state.sn] || []); flashCell(mid(L ? 'L' : 'C', a.go.ch, a.go.metric)); } return; }
 });
 document.addEventListener('change', e => {
-  if (e.target.id === 'metric') { state.metric = e.target.value; fillChannels(); drawLJ(); }
-  if (e.target.id === 'ch') { state.ch = e.target.value; drawLJ(); }
   if (e.target.matches('.rfrom, .rto')) {
     state[e.target.matches('.rfrom') ? 'from' : 'to'] = e.target.value;
     if (state.from && state.to && state.from > state.to) {   // keep the date just edited; move the other end to match
@@ -1403,8 +1185,6 @@ document.addEventListener('change', e => {
     }
     render(); return;
   }
-  if (e.target.id === 'smetric') { sst.metric = e.target.value; sst.ch = 0; fillSorterChs(SORTERS[state.sn]); drawSorter(); }
-  if (e.target.id === 'sch') { sst.ch = +e.target.value; drawSorter(); }
   if (e.target.id === 'files') { handleFiles(e.target.files); e.target.value = ''; }
 });
 // Files can be dropped anywhere on the page.
@@ -1417,7 +1197,7 @@ document.addEventListener('drop', e => {
   if (state.page !== 'add') { state.page = 'add'; render(); }   // dropped files: show the Add QC data page with the results
   handleFiles(e.dataTransfer.files); $('addsec').scrollIntoView({block:'nearest', behavior:'smooth'});
 });
-const ro = new ResizeObserver(() => { drawLJ(); drawHeat(); drawSparks(); drawSorter(); drawSorterHeat(); });
+const ro = new ResizeObserver(() => drawMinis());
 ro.observe(document.querySelector('main'));
 
 // ------------------------------------------------------------------ service record spreadsheet
@@ -1619,7 +1399,7 @@ function watchService() {
   db.collection('service').onSnapshot(snap => {
     const list = [];
     for (const d of snap.docs) { const v = d.data(); if (d.id === '_import') svcImportedAt = v.at || ''; else if (v && v.instKey && instOf(v.instKey)) list.push({...v}); }
-    if (!snap.metadata.fromCache || list.length) { setService(list); if (state.sn) { renderSvc(); drawLJ(); render(); } }
+    if (!snap.metadata.fromCache || list.length) { setService(list); if (state.sn) { renderSvc(); render(); } }
   }, () => {});
 }
 const svcDate = e => e.visit && e.visit >= e.d && (parseD(e.visit) - parseD(e.d)) < 120 * DAY ? e.visit : e.d;
