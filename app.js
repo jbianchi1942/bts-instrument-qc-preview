@@ -311,23 +311,23 @@ function renderbookitlab() {
   const cats = {};
   for (const i of I) (cats[i.category || 'Uncategorized'] ||= []).push(i);
   const catNames = Object.keys(cats).sort((a, b) => (b.startsWith('Flow Cytometry') - a.startsWith('Flow Cytometry')) || a.localeCompare(b));
-  const list = catNames.map(c => `<details class="bkcat"${c.startsWith('Flow Cytometry') ? ' open' : ''}><summary>${esc(c)}<small>${cats[c].length}</small>${btn(bkCal(cats[c].map(i => i.editId)), 'Open all', cats[c].length)}</summary>` +
+  const list = catNames.map(c => `<details class="bkcat"><summary>${esc(c)}<small>${cats[c].length}</small>${btn(bkCal(cats[c].map(i => i.editId)), 'Open all', cats[c].length)}</summary>` +
     cats[c].map(i => `<div class="bkinst" data-q="${esc((i.name + ' ' + c + ' ' + i.room).toLowerCase())}"><label><input type="checkbox" class="bkchk" data-eid="${esc(i.editId)}"><span>${esc(i.name)}${i.room ? ` <small>· Room ${esc(i.room)}</small>` : ''}</span></label><a href="${esc(bkCal([i.editId]))}" target="_blank" rel="noopener">Calendar</a></div>`).join('') + '</details>').join('');
   const look = (id, title, desc, label) => `<div class="mc"><h4 style="margin:0 0 4px">${title}</h4><p class="lbl">${desc}</p><div class="bkrow"><input type="text" id="${id}" placeholder="Broad username" autocomplete="off" spellcheck="false"><a class="bkbtn plain" id="${id}-go" href="#" target="_blank" rel="noopener" aria-disabled="true">${label}</a></div></div>`;
   sec.innerHTML = `<div class="bk"><h2>Quick bookitlab</h2>
     <p class="lbl">Shortcuts to bookitlab (core.bookitlab.com). Links open in a new tab; bookitlab sign-in required. Instrument list from ${esc(B.source || 'bookitlab')}, ${I.length} instruments.</p>
-    <h3>Calendars: this week</h3><p class="lbl">Hover a button to see the instruments it includes.</p><div class="bkrow">${cal || '<span class="lbl">No calendar groups configured.</span>'}</div>
-    <h3>Reservations</h3><div class="bkrow">${res || '<span class="lbl">No reservation groups configured.</span>'}</div>
-    <h3>User lookup</h3><div class="bklook">
+    <section class="bksec"><h3>Calendars: this week</h3><p class="lbl">Hover a button to see the instruments it includes.</p><div class="bkrow">${cal || '<span class="lbl">No calendar groups configured.</span>'}</div></section>
+    <section class="bksec"><h3>Reservations</h3><div class="bkrow">${res || '<span class="lbl">No reservation groups configured.</span>'}</div></section>
+    <section class="bksec"><h3>User lookup</h3><div class="bklook">
       ${look('bk-train', 'Training approval', 'Opens the bookitlab training page for a user, to add an approval.', 'Open training page')}
       ${look('bk-co', 'Cost object', 'Opens the reservation history for a user, which lists the cost objects used.', 'Open reservation history')}
-    </div>
-    ${(B.links || []).length ? `<h3>Links</h3><div class="bkrow">${B.links.map(l => `<a class="bkbtn plain" href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a>`).join('')}</div>` : ''}
-    <h3>Instruments</h3><p class="lbl">Select instruments to open their calendars together, or open one category.</p>
+    </div></section>
+    ${(B.links || []).length ? `<section class="bksec"><h3>Links</h3><div class="bkrow">${B.links.map(l => `<a class="bkbtn plain" href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a>`).join('')}</div></section>` : ''}
+    <section class="bksec"><h3>Instruments</h3><p class="lbl">Select instruments to open their calendars together, or open one category.</p>
     <div class="bkbar"><input type="search" id="bk-q" placeholder="Search name, category or room" aria-label="Search instruments">
       <button class="dlbtn" id="bk-exp">Expand all</button><button class="dlbtn" id="bk-col">Collapse all</button>
       <a class="bkbtn" id="bk-open" href="#" target="_blank" rel="noopener" aria-disabled="true"><b>0</b>Open selected</a><button class="dlbtn" id="bk-clr">Clear</button></div>
-    <div id="bk-list">${list}</div><p class="lbl" id="bk-none" hidden>No matching instruments.</p></div>`;
+    <div id="bk-list">${list}</div><p class="lbl" id="bk-none" hidden>No matching instruments.</p></section></div>`;
   const sel = () => {
     const e = [...sec.querySelectorAll('.bkchk:checked')].map(c => c.dataset.eid), a = $('bk-open');
     a.querySelector('b').textContent = e.length; a.href = e.length ? bkCal(e) : '#'; a.setAttribute('aria-disabled', !e.length);
