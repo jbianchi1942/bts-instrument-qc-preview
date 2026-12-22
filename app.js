@@ -1897,7 +1897,7 @@ Promise.all([fetch('data/instruments.json').then(r => r.json()), fetch('data/run
   addRuns(list);
   for (const [k, S] of Object.entries(sorters)) if (instOf(k) && S.cals && S.cals.length) prepSorter(k, S);
   const latest = Object.values(runsBySn).map(rs => rs[rs.length - 1].date).concat(Object.values(SORTERS).map(S => S.end)).sort((a, b) => b - a)[0];
-  $('asof').textContent = latest ? `Sample build · data through ${fmtD(latest)}` : 'Sample build';
+  $('asof').textContent = latest ? `Preview · sample data through ${fmtD(latest)}` : 'Preview';
   render();
   setDbNote();
   connectDb();
