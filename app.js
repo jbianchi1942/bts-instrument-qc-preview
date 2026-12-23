@@ -8,11 +8,14 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const NS = 'http://www.w3.org/2000/svg';
 const DAY = 864e5;
 const LOT_COLORS = ['#257de0','#f47230','#00b894','#f2a600','#ee7fac','#008a17','#6a4ce2','#ec4647'];
-const LASER_COLOR = {UV:'#7d3cf0', Violet:'#5b4cdb', Blue:'#257de0', Yellow:'#e8c300', Red:'#ec4647', IR:'#8a1c1c'};
-const LASER_ORDER = ['UV','NUV','Violet','Blue','Yellow','Red','IR'];
+const LASER_COLOR = {DUV:'#6d214f', UV:'#7d3cf0', Violet:'#5b4cdb', Blue:'#257de0', Yellow:'#e8c300', Red:'#ec4647', IR:'#8a1c1c'};
+const LASER_ORDER = ['DUV','UV','NUV','Violet','Blue','Yellow','Red','IR'];
 // CytoFLEX QC files name lasers by colour only; wavelengths from the CytoFLEX/S/LX IFU B49006AP, p. 1-39 (laser specifications).
-const LASER_NM = {UV:355, NUV:375, Violet:405, Blue:488, Yellow:561, Red:638, IR:808};
-const lname = L => LASER_NM[L] ? LASER_NM[L] + ' nm' : L;
+const LASER_NM = {DUV:320, UV:355, NUV:375, Violet:405, Blue:488, Yellow:561, Red:638, IR:808};
+// Model-specific wavelengths (Sony ID7000: 320 nm deep UV, 637 nm red; Sony specifications). Laser names follow the shown instrument.
+const LASER_NM_MODEL = {ID7000: {Red:637}, FP7000: {Red:637}};
+const nmOf = L => { const i = instOf(state.sn) || {}; return (i.nm || {})[L] ?? (LASER_NM_MODEL[i.model] || {})[L] ?? LASER_NM[L]; };   // i.nm: wavelengths reported by the instrument (S8)
+const lname = L => nmOf(L) ? nmOf(L) + ' nm' : L;
 
 // Filled from data/instruments.json (made from registry/instruments.csv).
 // Each instrument's key (i.sn) is "i" + its asset tag. i.serial is the manufacturer serial (may be blank).
@@ -36,10 +39,20 @@ const median = a => { const s = [...a].sort((x,y)=>x-y); const n = s.length; ret
 const mean = a => a.reduce((x,y)=>x+y,0) / a.length;
 const sd = a => { const m = mean(a); return Math.sqrt(a.reduce((x,y)=>x+(y-m)**2,0) / Math.max(1, a.length-1)); };
 const isIR = r => /^IR/i.test(r.lot);
+// A run where no bead data was acquired (CytoFLEX: every channel empty; ID7000: its comment says the event rate was low).
+const noBeads = r => r.why ? /event rate/i.test(r.why) : Object.values(r.C || {}).every(c => c[0] == null);
+const isID7 = r => r.inst === 'ID7000';
+const isSpec = r => !!r.spec || isID7(r);    // spectral layout (D25): ID7000, FP7000, FACSDiscover S8
+// Per model: labels for the spectral detector view. l0/l1: the two laser values in r.L (CytoFLEX: delay, power).
+const SPEC_META = {
+  ID7000: {med:'Bead height', gain:'PMT voltage', src:'the channels in the ID7000 Daily QC export (a fixed subset chosen by Sony: CH1, CH2, CH3 and CH12 on 320, 355 and 405 nm; FSC, SSC and CH12 on 488 nm; CH12 on 561 nm; CH23 on 637 nm; CH36 and CH37 on IR). The other channels are not in the export'},
+  FP7000: {med:'Bead median (area)', gain:'PMT voltage', l0:['laser spot interval', ''], l1:['array PMT voltage', ''], src:'the named channels of the FP7000 Daily QC evaluation; the bead spectrum chart shows the full 32-channel array'},
+  'FACSDiscover S8': {med:'Bead median', gain:'Gain (dB)', l0:['laser delay', ''], l1:['laser power', 'mW'], pwarn:{Blue:99, Violet:45, Yellow:45, Red:90, UV:27}, src:'every detector in the CS&T result of the FACSChorus service report'},
+};
 // Some CytoFLEX S configurations name detectors by dye instead of laser+wavelength (DJ Catnip: CytoFLEX S V4-B2-Y4-R3 default dye names).
 const DYE_LASER = {PB450:'Violet', KO525:'Violet', Violet610:'Violet', Violet660:'Violet', FITC:'Blue', PerCP:'Blue',
   PE:'Yellow', ECD:'Yellow', 'PC5.5':'Yellow', PC7:'Yellow', APC:'Red', 'APC-A700':'Red', 'APC-A750':'Red'};
-const laserOf = ch => ch === 'FSC' || ch === 'SSC' ? 'Scatter' : DYE_LASER[ch] ? DYE_LASER[ch] : ch.startsWith('NUV') ? 'NUV' : ch.startsWith('UV') ? 'UV' : ch.startsWith('IR') ? 'IR' : ({B:'Blue',Y:'Yellow',R:'Red',V:'Violet'})[ch[0]] || 'Other';
+const laserOf = ch => ch === 'FSC' || ch === 'SSC' ? 'Scatter' : DYE_LASER[ch] ? DYE_LASER[ch] : ch.startsWith('DUV') ? 'DUV' : ch.startsWith('NUV') ? 'NUV' : ch.startsWith('UV') ? 'UV' : ch.startsWith('IR') ? 'IR' : ({B:'Blue',Y:'Yellow',R:'Red',V:'Violet'})[ch[0]] || 'Other';
 const store = {
   get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
@@ -131,12 +144,13 @@ function alertsFor(runs, key = state.sn) {
   }
   // several bead lots in the last 60 days
   const cut = new Date(last.date - 60*DAY);
-  const lots = [...new Set(runs.filter(r => r.date >= cut && !isIR(r)).map(r => r.lot))];
-  if (lots.length > 1) out.push({sev:'info', t:`${lots.length} daily QC bead lots in use in the last 60 days`, p:`${lots.join(', ')}. Each lot has its own target values; selecting the wrong lot number in CytExpert gives erroneous QC results (CytoFLEX IFU p. 5-5). Mixing lots also adds noise to trends.`});
+  const cytoRuns = !runs.some(isSpec);     // CytoFLEX-specific checks and IFU notes
+  const lots = [...new Set(runs.filter(r => r.date >= cut && !isIR(r)).map(r => r.lot))].filter(Boolean);
+  if (lots.length > 1) out.push({sev:'info', t:`${lots.length} daily QC bead lots in use in the last 60 days`, p:`${lots.join(', ')}. ${cytoRuns ? 'Each lot has its own target values; selecting the wrong lot number in CytExpert gives erroneous QC results (CytoFLEX IFU p. 5-5). ' : ''}Mixing lots also adds noise to trends.`});
 
   // laser delay / power: step changes in the last 45 days, and drift since the latest service record or step
   const passing = runs.filter(r => r.ok && !isIR(r)), endD = last.date, shifts = [];
-  for (const [idx, what, unit] of [[0, 'delay', 'µs'], [1, 'power', 'mW']]) {
+  for (const [idx, what, unit] of cytoRuns ? [[0, 'delay', 'µs'], [1, 'power', 'mW']] : []) {   // spectral instruments: laser values differ in meaning (D25)
     for (const L of LASER_ORDER) {
       if (idx === 0 && L === 'Blue') continue;   // Blue is the delay reference (always 0)
       const pts = passing.filter(r => r.L[L] && r.L[L][idx] != null && (idx === 0 || r.L[L][1] > 0)).map(r => ({d:r.date, v:r.L[L][idx]}));
@@ -178,27 +192,27 @@ function alertsFor(runs, key = state.sn) {
   // recent failures, counted per QC day and type (daily QC / IR QC): repeated attempts on one day are one QC event,
   // and a day counts as failed only if no run of that type passed that day. Attempts with no beads detected are
   // acquisitions that did not run, not measured failures, and are counted separately.
-  const noBeads = r => Object.values(r.C || {}).every(c => c[0] == null);
+  const cyto = cytoRuns;
   const recent = runs.filter(r => r.date >= new Date(last.date - 30*DAY)), qcDays = new Map();
   for (const r of recent) { const k = (isIR(r) ? 'IR QC' : 'Daily QC') + '|' + r.date.toDateString(); (qcDays.get(k) || qcDays.set(k, []).get(k)).push(r); }
   const firstLot = new Map(); for (const r of runs) if (!firstLot.has(r.lot)) firstLot.set(r.lot, r.date.getTime());
   const failDays = [...qcDays.entries()].filter(([, rs]) => !rs.some(r => r.ok)).map(([k, rs]) => {
     const st = rs.map(runStatus), worst = st.some(x => x.level === 'fail') ? 'fail' : 'caution';
-    const why = [...new Set(rs.map(r => noBeads(r) ? 'no beads detected' : failReason(r)))].join('; ');
+    const why = [...new Set(rs.map(r => noBeads(r) && !r.why ? 'no beads detected' : failReason(r)))].join('; ');
     const measured = rs.filter(r => !r.ok && !noBeads(r)).length;
     // first use of a bead lot: target gains are established over the first runs (IFU p. 5-13: up to 3 failures)
     const day0 = new Date(rs[0].date).setHours(0, 0, 0, 0);
     const newLot = rs.map(r => r.lot).find(l => firstLot.get(l) >= day0 && firstLot.get(l) < day0 + DAY);
-    return {type:k.split('|')[0], date:rs[0].date, n:rs.length, worst, why, measured, newLot:newLot && measured <= 3 ? newLot : null};
+    return {type:k.split('|')[0], date:rs[0].date, n:rs.length, worst, why, measured, newLot:cyto && newLot && measured <= 3 ? newLot : null};
   });
   const nbRetry = recent.filter(r => noBeads(r) && qcDays.get((isIR(r) ? 'IR QC' : 'Daily QC') + '|' + r.date.toDateString()).some(x => x.ok)).length;
   if (failDays.length) {
     const realFail = failDays.filter(f => f.worst === 'fail' && !f.newLot);
     out.push({sev:realFail.length >= 2 ? 'warning' : 'info',
       t:`${failDays.length} of ${qcDays.size} QC days without a passing run in the last 30 days`,
-      p:failDays.map(f => `${fmtD(f.date)} ${f.type}: ${f.worst === 'caution' ? 'Caution' : 'Failed'}, ${f.n} attempt${f.n > 1 ? 's' : ''} (${f.why})${f.newLot ? ` [first use of bead lot ${f.newLot}: the CytoFLEX IFU expects up to 3 failures while target gains are established (p. 5-13)]` : f.measured >= 2 && f.worst === 'fail' ? ' [failed twice or more in one day: the CytoFLEX IFU says to contact Beckman Coulter if QC fails twice in a row on the same day after troubleshooting (p. 5-22)]' : ''}`).join('; ') + '.' +
+      p:failDays.map(f => `${fmtD(f.date)} ${f.type}: ${f.worst === 'caution' ? 'Caution' : 'Failed'}, ${f.n} attempt${f.n > 1 ? 's' : ''} (${f.why})${f.newLot ? ` [first use of bead lot ${f.newLot}: the CytoFLEX IFU expects up to 3 failures while target gains are established (p. 5-13)]` : cyto && f.measured >= 2 && f.worst === 'fail' ? ' [failed twice or more in one day: the CytoFLEX IFU says to contact Beckman Coulter if QC fails twice in a row on the same day after troubleshooting (p. 5-22)]' : ''}`).join('; ') + '.' +
         (nbRetry ? ` Also ${nbRetry} attempt${nbRetry > 1 ? 's' : ''} with no beads detected on days that later passed.` : '') + ' Daily QC and IR QC days are counted separately; repeated attempts on one day count once.'});
-  } else if (nbRetry >= 3) {
+  } else if (nbRetry >= 3 && cyto) {
     out.push({sev:'info', t:`${nbRetry} QC attempts with no beads detected in the last 30 days`, p:'Each of those days later passed. These are QC runs stopped for low event rate, which the CytoFLEX IFU does not count as QC failures (p. 5-13). Causes listed in the IFU (p. 10-21): bead dilution too low, clogged sample probe or sample line.'});
   }
   const rank = {critical:0, warning:1, info:2};
@@ -210,17 +224,18 @@ function alertsFor(runs, key = state.sn) {
 // failed, the run is Caution: the instrument can be used, with reduced performance in those channels.
 const INDICATOR = ['FSC', 'SSC', 'UV405', 'V450-PB', 'B525-FITC', 'Y585-PE', 'R660-APC', 'IR840-A790'];
 function runStatus(r) {
-  if (r.ok) return {level:'pass', word:'Passed'};
+  if (r.ok) return {level:'pass', word:r.status === 'PassedWithWarnings' ? 'Passed with warnings' : 'Passed'};   // S8 CS&T: deviation from baseline within spec
+  if (r.attn) return {level:'caution', word:'Requires attention'};   // ID7000: calibrations completed; a QC criterion exceeded or a laser outside spec
   const chans = Object.entries(r.C || {}).filter(([, c]) => !c[5]).map(([k]) => k);
   const lasers = Object.entries(r.L || {}).filter(([, l]) => !l[2]).map(([k]) => k);
-  const noBeads = Object.values(r.C || {}).every(c => c[0] == null);
-  const caution = !noBeads && chans.length && !lasers.length && chans.every(c => !INDICATOR.includes(c));
+  const caution = !noBeads(r) && chans.length && !lasers.length && chans.every(c => !INDICATOR.includes(c));
   return caution ? {level:'caution', word:'Caution', chans} : {level:'fail', word:'Failed', chans};
 }
 const resWord = r => { const st = runStatus(r); return st.level === 'pass' ? 'Passed' : `<b class="${st.level === 'caution' ? 'cau' : 'bad'}">${st.word}</b>`; };
 function failReason(r) {
+  if (r.why) return r.why;
   const chans = Object.entries(r.C).filter(([,c]) => !c[5]).map(([k]) => k);
-  if (Object.values(r.C).every(c => c[0] == null)) return 'no beads detected';
+  if (noBeads(r)) return 'no beads detected';
   return chans.length ? chans.join(', ') : Object.entries(r.L).filter(([,l]) => !l[2]).map(([k]) => lname(k) + ' laser').join(', ') || 'failed';
 }
 
@@ -240,14 +255,16 @@ function renderHome() {
     return {i, st, crit:n('critical'), warn:n('warning'), note:n('info')};
   });
   const withData = rows.filter(r => r.st);
-  rows.sort((a, b) => (!!b.st - !!a.st) || (b.crit - a.crit) || (b.warn - a.warn) || (isSorter(a.i.model) - isSorter(b.i.model)) || a.i.model.localeCompare(b.i.model) || a.i.nick.localeCompare(b.i.nick));
-  $('view').innerHTML = `<section class="panel">
-    <div class="head"><div><h2>Instrument status</h2><p class="lbl">${withData.length} of ${rows.length} instruments with data · ${withData.filter(r => !r.st.ok).length} failed at last QC/calibration · ${rows.reduce((x, r) => x + r.crit + r.warn, 0)} action/warning alerts. Select a row to open the instrument.</p></div></div>
-    <div class="scroll"><table class="stack home"><thead><tr><th>Instrument</th><th>Model</th><th>Room</th><th>Last result</th><th>Date</th><th>Alerts</th></tr></thead><tbody>${rows.map(r => `
-      <tr data-open="${esc(r.i.sn)}" tabindex="0"><td><span class="dot ${!r.st ? '' : r.st.ok ? 'ok' : r.st.caution ? 'warn' : 'bad'}"></span> <b>${esc(r.i.nick)}</b></td><td>${esc(r.i.model)}</td><td>${esc(r.i.room || '')}</td>
+  // newest QC first (user, 2026-12-22); instruments without data last, by model and name
+  rows.sort((a, b) => ((b.st ? +b.st.date : -Infinity) - (a.st ? +a.st.date : -Infinity)) || a.i.model.localeCompare(b.i.model) || a.i.nick.localeCompare(b.i.nick));
+  const table = rs => `<div class="scroll"><table class="stack home"><thead><tr><th>Instrument</th><th>Model</th><th>Last result</th><th>Date</th><th>Alerts</th></tr></thead><tbody>${rs.map(r => `
+      <tr data-open="${esc(r.i.sn)}" tabindex="0"><td><span class="dot ${!r.st ? '' : r.st.ok ? 'ok' : r.st.caution ? 'warn' : 'bad'}"></span> <b>${esc(r.i.nick)}</b></td><td>${esc(r.i.model)}</td>
       <td class="res ${r.st && !r.st.ok ? (r.st.caution ? 'cau' : 'bad') : ''}">${r.st ? esc(r.st.word) : '<span class="note">No data</span>'}</td><td>${r.st ? esc(fmtD(r.st.date)) : ''}</td>
-      <td>${[r.crit && `<span class="tag crit">${r.crit} action</span>`, r.warn && `<span class="tag warn">${r.warn} warning</span>`, r.note && `<span class="tag">${r.note} note</span>`].filter(Boolean).join(' ')}</td></tr>`).join('')}</tbody></table></div>
-  </section>`;
+      <td>${[r.crit && `<span class="tag crit">${r.crit} action</span>`, r.warn && `<span class="tag warn">${r.warn} warning</span>`, r.note && `<span class="tag">${r.note} note</span>`].filter(Boolean).join(' ')}</td></tr>`).join('')}</tbody></table></div>`;
+  const col = (title, rs) => `<section class="panel"><div class="head"><div><h2>${title}</h2><p class="lbl">${rs.filter(r => r.st).length} of ${rs.length} with data · ${rs.filter(r => r.st && !r.st.ok).length} failed at last QC/calibration · ${rs.reduce((x, r) => x + r.crit + r.warn, 0)} action/warning alerts</p></div></div>${table(rs)}</section>`;
+  // two columns: analyzers | sorters (user, 2026-12-22); each newest QC first
+  $('view').innerHTML = `<p class="lbl homeintro">Instrument status: ${withData.length} of ${rows.length} instruments with data. Select a row to open the instrument.</p>
+    <div class="homecols">${col('Analyzers', rows.filter(r => !isSorter(r.i.model)))}${col('Sorters', rows.filter(r => isSorter(r.i.model)))}</div>`;
 }
 document.addEventListener('keydown', e => { const row = e.key === 'Enter' && e.target.closest && e.target.closest('tr[data-open]'); if (row) openInstrument(row.dataset.open); });
 // Pages: Home (status dashboard), About, Add QC data, or an instrument. One shown at a time.
@@ -259,14 +276,14 @@ function lastRun(i) { const rs = runsBySn[i.sn] || []; return rs[rs.length-1]; }
 function instStatus(i) { const r = lastRun(i); if (!r) return sorterStatus(i); const st = runStatus(r); return {ok:r.ok, caution:st.level === 'caution', date:r.date, word:st.word}; }
 // Sidebar: Analyzers | Sorters switch, then one dropdown per model listing its instruments.
 // The selected instrument's sections are tabs in the main panel (setupTabs).
-const isSorter = m => /MA900|SH800|sorter/i.test(m);
+const isSorter = m => /MA900|SH800|FP7000|FACSDiscover S8|sorter/i.test(m);
 const openModels = new Set();   // model groups the user has opened (all collapsed by default)
 function renderChips() {
   const cur = state.page === 'inst' ? instOf(state.sn) : null;
   const kind = state.kind = cur ? (isSorter(cur.model) ? 'sorter' : 'analyzer') : state.kind || 'analyzer';
   const models = [...new Set(INSTRUMENTS.map(i => i.model))].filter(m => (isSorter(m) ? 'sorter' : 'analyzer') === kind);
   const count = k => INSTRUMENTS.filter(i => (isSorter(i.model) ? 'sorter' : 'analyzer') === k).length;
-  $('side').innerHTML = `<nav class="snav">${[['home', 'Home'], ['about', 'About'], ['help', 'Help'], ['future', 'Future'], ['add', 'Add QC data'], ['bookit', 'Quick bookitlab']].map(([p, l]) => `<button class="sitem" data-page="${p}" aria-current="${state.page === p}">${l}</button>`).join('')}</nav><div class="shead">Instrument QC</div><div class="seg kind" role="group" aria-label="Instrument type">${[['analyzer', 'Analyzers'], ['sorter', 'Sorters']].map(([k, l]) =>
+  $('side').innerHTML = `<nav class="snav">${[['home', 'Home'], ['about', 'About'], ['help', 'Help'], ['add', 'Add QC data'], ['bookit', 'Quick bookitlab'], ['configs', 'Instrument Configs'], ['future', 'Future']].map(([p, l]) => `<button class="sitem" data-page="${p}" aria-current="${state.page === p}">${l}</button>`).join('')}</nav><div class="shead">Instrument QC</div><div class="seg kind" role="group" aria-label="Instrument type">${[['analyzer', 'Analyzers'], ['sorter', 'Sorters']].map(([k, l]) =>
       `<button data-kind="${k}" aria-pressed="${k === kind}">${l} <small>${count(k)}</small></button>`).join('')}</div>` +
     models.map(m => {
       const list = INSTRUMENTS.filter(i => i.model === m);
@@ -362,8 +379,10 @@ function render() {
   $('helpsec').hidden = state.page !== 'help';
   $('futuresec').hidden = state.page !== 'future';
   $('bookitsec').hidden = state.page !== 'bookit';
+  $('cfgsec').hidden = state.page !== 'configs';
   if (state.page === 'bookit') renderbookitlab();
-  if (['about', 'help', 'future', 'add', 'bookit'].includes(state.page)) { renderChips(); $('view').innerHTML = ''; $('svcsec').hidden = true; return; }
+  if (state.page === 'configs') renderConfigs();
+  if (['about', 'help', 'future', 'add', 'bookit', 'configs'].includes(state.page)) { renderChips(); $('view').innerHTML = ''; $('svcsec').hidden = true; return; }
   if (state.page === 'home' || !state.sn) { state.page = 'home'; renderHome(); return; }
   const inst = instOf(state.sn);
   state.model = inst.model;
@@ -376,6 +395,9 @@ function render() {
     const how = inst.parser === 'cytoflex'
       ? `Drop ${esc(inst.nick)}'s .qcr files in the box above, or anywhere on the page.${inst.serial ? '' : ' Serial number not in registry; instrument must be selected on first drop.'}`
       : /MA900|SH800/.test(inst.model) ? `No sorter logs loaded. Source: Sony software logs (<code>Logs\\Cell Sorter Software *.log</code> on the instrument PC), loaded by the import script.`
+      : inst.parser === 'sony_id7000' ? `No Daily QC exports loaded. Source: ID7000 Daily QC CSV exports (<code>DQC_*.csv</code>), loaded by the build script.`
+      : inst.parser === 'sony_fp7000' ? `No Daily QC results loaded. Source: FP7000 Daily QC result folders (<code>Qclogs\\DailyQclogs</code>), loaded by the build script.`
+      : inst.parser === 'bd_s8' ? `No CS&amp;T results loaded. Source: FACSChorus service reports (<code>Log\\ServiceReports\\*.json</code>), loaded by the build script.`
       : `QC file format for ${esc(inst.model)} not yet supported. No data.`;
     $('view').innerHTML = `<div class="panel empty"><p class="lbl">${esc(inst.model)} · ${esc(where(inst))}${bookitLink(inst)}</p><h2>No QC data for ${esc(inst.nick)} yet</h2><p>${how}</p></div>`;
     return;
@@ -384,20 +406,21 @@ function render() {
   const lastRTU = [...runs].reverse().find(r => !isIR(r));
   const lastIR = [...runs].reverse().find(isIR);
   const alerts = alertsFor(runs);
-  const beadLine = r => r ? `${esc(r.lot)} · ${parseD(r.exp) < r.date ? '<b style="color:var(--alarm)">expired ' + esc(fmtD(parseD(r.exp))) + '</b>' : 'expires ' + esc(fmtD(parseD(r.exp)))}` : '-';
+  const id7 = runs.some(isSpec);
+  const beadLine = r => r && !r.exp ? esc(r.lot || 'not recorded') : r ? `${esc(r.lot)} · ${parseD(r.exp) < r.date ? '<b style="color:var(--alarm)">expired ' + esc(fmtD(parseD(r.exp))) + '</b>' : 'expires ' + esc(fmtD(parseD(r.exp)))}` : '-';
   const resLine = r => r ? `${resWord(r)} · ${esc(fmtDT(r.date))}` : '-';
   $('view').innerHTML = `
   <div class="hero">
     <div class="panel readout">
-      <p class="lbl">${esc(inst.model)} · ${esc(where(inst))}${bookitLink(inst)}</p>
+      <p class="lbl">${esc(inst.model)}${where(inst) ? ' · ' + esc(where(inst)) : ''}${bookitLink(inst)}</p>
       <h2>${esc(inst.nick)}</h2>
       <div class="state ${last.ok ? '' : runStatus(last).level === 'caution' ? 'cau' : 'bad'}">${runStatus(last).word}</div>
       <p>Latest QC · ${esc(fmtDT(last.date))}</p>
       <dl>
         <dt>Daily QC</dt><dd>${resLine(lastRTU)}</dd>
-        <dt>IR QC</dt><dd>${resLine(lastIR)}</dd>
+        ${id7 ? '' : `<dt>IR QC</dt><dd>${resLine(lastIR)}</dd>`}
         <dt>Daily beads</dt><dd>${beadLine(lastRTU)}</dd>
-        <dt>IR beads</dt><dd>${beadLine(lastIR)}</dd>
+        ${id7 ? '' : `<dt>IR beads</dt><dd>${beadLine(lastIR)}</dd>`}
         <dt>History</dt><dd>${runs.length} runs since ${esc(fmtD(runs[0].date))}</dd>
         <dt>Last service</dt><dd>${(() => { const e = (serviceByKey[state.sn] || []).filter(x => x.d).pop(); return e ? esc(fmtD(parseD(e.d))) + ' · ' + esc(e.issue) : 'none on record'; })()}</dd>
       </dl>
@@ -411,7 +434,7 @@ function render() {
   <nav class="tabs" id="tabs" role="tablist"></nav>
   <section class="panel" data-tab="Detectors">
     <div class="head stack">
-      <div><h2>Detectors and lasers</h2><p class="lbl">One point per QC run. Red points: channel or laser outside the CytoFLEX QC limits in that run. Dashed red lines: QC limits (median within ±5% of target; rCV limit per channel). Vertical lines: service records.</p></div>
+      <div><h2>Detectors and lasers</h2><p class="lbl">${id7 ? specIntro(inst, runs) : 'One point per QC run. Red points: channel or laser outside the CytoFLEX QC limits in that run. Dashed red lines: QC limits (median within ±5% of target; rCV limit per channel). Vertical lines: service records.'}</p></div>
       <div class="controls">${rangeCtl('range')}</div>
     </div>
     <div class="seg" id="lasersel" aria-label="Laser" style="display:inline-flex;margin:4px 0 6px">${cytoGroups(runs).map(g => `<button data-laser="${esc(g.g)}" aria-pressed="false">${laserColor(g.g) ? `<i class="ldot" style="background:${laserColor(g.g)}"></i>` : ''}${esc(lname(g.g))}</button>`).join('')}</div>
@@ -469,11 +492,11 @@ const isCustom = () => state.range === 'custom';
 // ------------------------------------------------------------------ trend charts (D21)
 // Plain trend plots, one metric per chart, after UMGCC InstrumentQC: one point per run over time, out-of-limit points
 // in red, vendor QC limits as dashed red lines, service records as vertical lines. No SD bands or Westgard rules
-// (Westgard rules are described on the Future page).
+// (Westgard rules are listed as an idea on the Future page).
 const fmtTick = t => Math.abs(t) >= 10000 ? +(t / 1000).toFixed(1) + 'k' : String(t);
 const mid = (...p) => p.join('-').replace(/[^A-Za-z0-9_-]/g, '_');
 // Laser colours (approximate emission colour; text shades checked for contrast in light and dark mode).
-const LASER_VAR = {UV:'--las-uv', NUV:'--las-uv', Violet:'--las-violet', Blue:'--las-blue', Yellow:'--las-yellow', Red:'--las-red', IR:'--las-ir', Scatter:'--las-scatter'};
+const LASER_VAR = {Imaging:'--las-scatter', DUV:'--las-duv', UV:'--las-uv', NUV:'--las-uv', Violet:'--las-violet', Blue:'--las-blue', Yellow:'--las-yellow', Red:'--las-red', IR:'--las-ir', Scatter:'--las-scatter'};
 const laserColor = g => LASER_VAR[g] ? `var(${LASER_VAR[g]})` : '';
 const nmLaser = nm => { nm = +nm; return nm < 380 ? 'UV' : nm < 450 ? 'Violet' : nm < 530 ? 'Blue' : nm < 600 ? 'Yellow' : nm < 700 ? 'Red' : 'IR'; };
 const cellHTML = (id, title, color) => `<div class="mc" id="mc-${id}"><div class="mch"><b${color ? ` style="color:${color}"` : ''}>${esc(title)}</b><span class="lbl" id="mv-${id}"></span></div><svg id="ms-${id}" height="160" role="img" aria-label="${esc(title)} trend"></svg></div>`;
@@ -562,8 +585,42 @@ function flashCell(id) {
 // detector with gain | median vs target | rCV.
 function cytoGroups(runs) {
   const chs = new Set(), las = new Set();
-  for (const r of runs) { Object.keys(r.C).forEach(c => chs.add(c)); Object.keys(r.L).forEach(l => las.add(l)); }
-  return [...LASER_ORDER, 'Scatter', 'Other'].map(g => ({g, laser:las.has(g) ? g : null, chs:[...chs].filter(c => laserOf(c) === g)})).filter(x => x.laser || x.chs.length);
+  const lz = {};
+  for (const r of runs) { Object.keys(r.C).forEach(c => chs.add(c)); Object.keys(r.L).forEach(l => las.add(l)); Object.assign(lz, r.lz || {}); }
+  const plottable = x => x.chs.length || !runs.some(isSpec) || runs.some(r => (r.S && r.S[x.g]) || (r.L[x.g] && (r.L[x.g][0] != null || r.L[x.g][1] != null)));
+  // spectral: a laser listed only in the QC steps, with no channels or values (e.g. DUV/IR rows on an ID7000 without those lasers), gets no tab
+  return [...LASER_ORDER, 'Scatter', 'Imaging', 'Other'].map(g => ({g, laser:las.has(g) ? g : null, chs:[...chs].filter(c => (lz[c] || laserOf(c)) === g)})).filter(x => (x.laser || x.chs.length) && plottable(x));
+}
+// Spectral instruments: bead spectrum per laser (median and rCV across every channel of the laser), latest run in the
+// selected window against the first run in it. Channel labels: FP7000 array channel numbers; S8 detector names.
+function spectrumHTML(runs, L, [a, b], col) {
+  const rs = runs.filter(r => r.S && r.S[L] && r.date >= a && r.date <= b && r.ok);
+  if (!rs.length) return '<p class="lbl">Bead spectrum: no passing run in the selected range.</p>';
+  const last = rs[rs.length - 1], first = rs[0];
+  const series = [{r:last, name:`Latest passing run, ${fmtD(last.date)}`, stroke:col, dash:''}];
+  if (first !== last) series.push({r:first, name:`First passing run in range, ${fmtD(first.date)}`, stroke:'var(--mute)', dash:'5 4'});
+  const labels = [...new Set(series.flatMap(x => x.r.S[L].map(p => String(p[0]))))];
+  const lab = l => /\((\d+)\)/.test(l) ? l.match(/\((\d+)\)/)[1] : /^\d+$/.test(l) ? 'CH' + l : l;
+  const chart = (idx, title, unit, dp) => {
+    const W = 600, H = 210, ml = 56, mr = 12, mt = 12, mb = 44, vals = series.flatMap(x => x.r.S[L].map(p => p[idx])).filter(v => v != null);
+    const ymax = Math.max(...vals) * 1.08 || 1, X = i => ml + (labels.length > 1 ? i * (W - ml - mr) / (labels.length - 1) : (W - ml - mr) / 2), Y = v => mt + (H - mt - mb) * (1 - v / ymax);
+    const ticks = [0, 0.25, 0.5, 0.75, 1].map(f => f * ymax);
+    let g = ticks.map(t => `<line x1="${ml}" x2="${W - mr}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--grid)" stroke-width="1"/><text x="${ml - 6}" y="${Y(t) + 4}" text-anchor="end" font-size="11" fill="var(--mute)">${t >= 1000 ? (t / 1000).toFixed(t >= 1e5 ? 0 : 1) + 'k' : t.toFixed(t < 10 ? 1 : 0)}</text>`).join('');
+    const step = Math.ceil(labels.length / 16);
+    g += labels.map((l, i) => i % step ? '' : `<text x="${X(i)}" y="${H - mb + 16}" text-anchor="middle" font-size="10" fill="var(--mute)">${esc(lab(l))}</text>`).join('');
+    for (const x of [...series].reverse()) {
+      const pts = x.r.S[L].map(p => [labels.indexOf(String(p[0])), p[idx]]).filter(p => p[1] != null);
+      g += `<polyline fill="none" stroke="${x.stroke}" stroke-width="2" ${x.dash ? `stroke-dasharray="${x.dash}"` : ''} points="${pts.map(([i, v]) => X(i) + ',' + Y(v)).join(' ')}"/>`;
+      g += pts.map(([i, v]) => `<circle cx="${X(i)}" cy="${Y(v)}" r="3.5" fill="${x.stroke}" stroke="var(--panel)" stroke-width="1.5"><title>${esc(labels[i])}: ${esc(v.toFixed(dp))}${unit} (${esc(fmtD(x.r.date))})</title></circle>`).join('');
+    }
+    return `<div class="mc spec"><div class="mch"><b>${esc(title)}</b></div><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(title)}">${g}<text x="${(ml + W - mr) / 2}" y="${H - 6}" text-anchor="middle" font-size="11" fill="var(--mute)">${labels.some(l => /\(\d+\)/.test(l)) ? 'detector (nm)' : 'array channel'}</text></svg></div>`;
+  };
+  const legend = `<div class="specleg">${series.map(x => `<span><svg width="22" height="8"><line x1="0" x2="22" y1="4" y2="4" stroke="${x.stroke}" stroke-width="2" ${x.dash ? `stroke-dasharray="${x.dash}"` : ''}/></svg> ${esc(x.name)}</span>`).join('')}</div>`;
+  return `<h4 class="spech">${esc(lname(L))} bead spectrum</h4>${legend}<div class="specgrid">${chart(1, 'Bead median per channel', '', 0)}${chart(2, 'rCV per channel (%)', '%', 2)}</div>`;
+}
+function specIntro(inst, runs) {
+  const M = SPEC_META[(runs.find(isSpec) || {}).inst] || SPEC_META.ID7000;
+  return `One point per QC run. Per laser: ${M.src}. Columns: ${M.med.toLowerCase()} | ${M.gain.replace(/^Gain/, 'gain')} | rCV, as on spectral-instrument QC pages (MFI | gain | rCV). Red points: runs with a failure on that laser or channel; dashed red lines: limits stated by the instrument's file or its user's guide (S8: rCV fail limits and laser power warning levels).${runs.some(r => r.S) ? ' Bead spectrum: every channel of the laser in the latest passing run of the selected range, against the first passing run in the range.' : ''}${runs.some(r => r.kind) ? ' S8: CS&T performance checks and baselines with different nozzles (85/100/130 µm) are all shown, with the nozzle and kind in each point\'s tooltip; manual setups are listed in the run log only.' : ''}${runs.some(isID7) ? ' ID7000 PMT voltage: the software\'s setting (hexadecimal in the file), shown in decimal.' : ''} Units are shown only where the instrument\'s file or user\'s guide states them; other values are as reported. Vertical lines: service records.`;
 }
 function setCytoGrid(runs) {
   const gr = cytoGroups(runs);
@@ -573,7 +630,7 @@ function setCytoGrid(runs) {
   view.minis = minis;
   if (!G) { $('dgrid').innerHTML = ''; return; }
   const win = () => { const end = runs.length ? runs[runs.length - 1].date : new Date(); return rangeWindow(runs.length ? runs[0].date : end, end); };
-  const tipOf = (r, title, v, unit, dp, bad) => `<b>${esc(fmtDT(r.date))}</b><br>${esc(title)}: <b>${esc(v.toFixed(dp))}${unit ? ' ' + esc(unit) : ''}</b>${bad ? ' (outside QC limit)' : ''}<br>Beads: ${esc(r.lot)}<br>${r.ok ? 'QC passed' : 'QC failed: ' + esc(failReason(r))}`;
+  const tipOf = (r, title, v, unit, dp, bad) => `<b>${esc(fmtDT(r.date))}</b><br>${esc(title)}: <b>${esc(v.toFixed(dp))}${unit ? ' ' + esc(unit) : ''}</b>${bad ? ' (outside QC limit)' : ''}<br>Beads: ${esc(r.lot || 'not recorded')}${r.kind ? '<br>' + esc(r.kind) + (r.nozzle ? ' · ' + esc(r.nozzle) + ' µm nozzle' : '') : ''}<br>${r.ok ? (r.why ? esc(r.why) : 'QC passed') : 'QC failed: ' + esc(failReason(r))}`;
   const col = laserColor(G.g);
   const add = (id, title, unit, dp, get, limitsOf) => {
     minis.push({id, build:() => {
@@ -584,6 +641,34 @@ function setCytoGrid(runs) {
     return cellHTML(id, title, col);
   };
   let html = '';
+  const spec = runs.some(isSpec);   // spectral layout (D25): per channel bead median | gain | rCV, after UMGCC's Aurora pages (MFI | Gain | rCV)
+  if (spec) runs = runs.filter(r => r.kind !== 'Manual');   // S8 manual setups (gains set by hand) are not comparable: run log only
+  if (spec) {
+    const M = SPEC_META[(runs.find(isSpec) || {}).inst] || SPEC_META.ID7000, L = G.laser;
+    const head = G.g === 'Scatter' ? 'Scatter' : G.g === 'Imaging' ? 'Imaging' : esc(lname(G.g)) + ' laser';
+    html += `<h3 class="mhead" style="color:${col}">${head}</h3>`;
+    if (L) {
+      const lr = runs.filter(r => r.L[L]), lf = lr.filter(r => !r.L[L][2]).length;
+      html += `<p class="lbl">${lf} of ${lr.length} runs with a failure or warning on this laser (red points).</p>`;
+      const lc = [[0, M.l0], [1, M.l1]].filter(([i, m]) => m && runs.some(r => r.L[L] && r.L[L][i] != null));
+      if (lc.length) html += '<div class="mgrid">' + lc.map(([i, m]) => add(mid('L', L, i ? 'power' : 'delay'), `${lname(L)} ${m[0]}`, m[1], /PMT/.test(m[0]) ? 0 : 1, r => r.L[L] && {v:r.L[L][i], bad:r.L[L][2] === 0},
+          i && M.pwarn && M.pwarn[L] ? () => [{v:M.pwarn[L], label:'warn < ' + M.pwarn[L] + ' mW'}] : null)).join('') + '</div>';
+      if (runs.some(r => r.S && r.S[L])) html += spectrumHTML(runs, L, win(), col);
+    }
+    if (G.chs.length) {
+      html += `<div class="mgrid mcols"><span>${esc(M.med)}</span><span>${esc(M.gain.replace(' (dB)', ''))}${/dB/.test(M.gain) ? ' (dB)' : ''}</span><span>rCV (%)</span></div><div class="mgrid">`;
+      for (const ch of G.chs) {
+        html += add(mid('C', ch, 'ht'), `${ch} ${M.med.toLowerCase()}`, '', 0, r => r.C[ch] && {v:r.C[ch][1], bad:r.C[ch][5] === 0})
+          + (runs.some(r => r.C[ch] && r.C[ch][0] != null) ? add(mid('C', ch, 'gain'), `${ch} ${M.gain.replace(' (dB)', '').replace(/^Gain/, 'gain')}`, /dB/.test(M.gain) ? 'dB' : '', /Gain/.test(M.gain) ? 2 : 0, r => r.C[ch] && {v:r.C[ch][0], bad:r.C[ch][5] === 0}) : '<div></div>')
+          + add(mid('C', ch, 'rcv'), `${ch} rCV`, '%', 2, r => r.C[ch] && {v:r.C[ch][3], bad:r.C[ch][5] === 0},
+              rs => { const lim = Math.max(0, ...rs.map(r => (r.C[ch] && r.C[ch][4]) || 0)); return lim ? [{v:lim, label:'limit ' + lim + '%'}] : []; });
+      }
+      html += '</div>';
+    }
+    $('dgrid').innerHTML = html;
+    drawMinis();
+    return;
+  }
   if (G.laser) {
     const L = G.laser;
     html += `<h3 class="mhead" style="color:${col}">${esc(lname(L))} laser</h3><div class="mgrid">`
@@ -593,13 +678,19 @@ function setCytoGrid(runs) {
   if (G.chs.length) {
     const scatter = G.g === 'Scatter';
     html += `<h3 class="mhead" style="color:${col}">${G.g === 'Scatter' ? 'Scatter' : esc(lname(G.g)) + ' laser'} detectors</h3><div class="mgrid mcols"><span>Gain</span><span>Median vs target (%)</span><span>${scatter ? '' : 'rCV (%)'}</span></div><div class="mgrid">`;
-    for (const ch of G.chs) {
+    // detectors from another detector configuration, seen in only a few runs (e.g. Crookshanks: standard filters on 2026-09-04
+    // instead of its usual UV740/V712 set): listed in a note instead of near-empty charts
+    const typeRuns = runs.filter(r => !isIR(r)), recent = typeRuns.slice(-20);
+    const occasional = G.chs.filter(ch => !laserOf(ch).startsWith('IR') && !recent.some(r => r.C[ch]) && typeRuns.filter(r => r.C[ch]).length < 0.05 * typeRuns.length);
+    const occNote = occasional.map(ch => { const rs = typeRuns.filter(r => r.C[ch]); return `${ch} (${rs.length} run${rs.length > 1 ? 's' : ''}, ${fmtD(rs[0].date)}${rs.length > 1 && fmtD(rs[0].date) !== fmtD(rs[rs.length - 1].date) ? ' – ' + fmtD(rs[rs.length - 1].date) : ''})`; });
+    for (const ch of G.chs.filter(c => !occasional.includes(c))) {
       html += add(mid('C', ch, 'gain'), `${ch} gain`, '', 0, r => r.C[ch] && {v:r.C[ch][0], bad:r.C[ch][5] === 0})
         + add(mid('C', ch, 'mdiff'), `${ch} median vs target`, '%', 1, r => r.C[ch] && {v:r.C[ch][2], bad:r.C[ch][5] === 0}, () => [{v:5, label:'+5%'}, {v:-5, label:'−5%'}])
         + (scatter ? '<div></div>' : add(mid('C', ch, 'rcv'), `${ch} rCV`, '%', 2, r => r.C[ch] && {v:r.C[ch][3], bad:r.C[ch][5] === 0},
             rs => { const lim = Math.max(0, ...rs.map(r => (r.C[ch] && r.C[ch][4]) || 0)); return lim ? [{v:lim, label:'limit ' + lim + '%'}] : []; }));
     }
     html += '</div>';
+    if (occNote.length) html += `<p class="lbl" style="margin-top:10px">Not charted, recorded only in QC runs with a different detector configuration: ${esc(occNote.join('; '))}. See the Run log for those runs.</p>`;
   }
   $('dgrid').innerHTML = html;
   drawMinis();
@@ -611,7 +702,7 @@ function cytoCSV(sn) {
   const chs = [...new Set(runs.flatMap(r => Object.keys(r.C || {})))], las = [...new Set(runs.flatMap(r => Object.keys(r.L || {})))];
   const head = ['datetime', 'instrument', 'serial', 'result', 'bead_lot', 'bead_expiry',
     ...chs.flatMap(c => [`${c}_gain`, `${c}_median`, `${c}_median_vs_target_pct`, `${c}_rcv_pct`, `${c}_rcv_limit_pct`]),
-    ...las.flatMap(l => [`${LASER_NM[l] ? LASER_NM[l] + 'nm' : l}_laser_delay_us`, `${LASER_NM[l] ? LASER_NM[l] + 'nm' : l}_laser_power_mw`])];
+    ...las.flatMap(l => [`${nmOf(l) ? nmOf(l) + 'nm' : l}_laser_delay_us`, `${nmOf(l) ? nmOf(l) + 'nm' : l}_laser_power_mw`])];
   const rows = runs.map(r => [r.t, inst.nick, r.sn || inst.serial, runStatus(r).level, r.lot, r.exp,
     ...chs.flatMap(c => { const x = (r.C || {})[c] || []; return [x[0], x[1], x[2], x[3], x[4]]; }),
     ...las.flatMap(l => { const x = (r.L || {})[l] || []; return [x[0], x[1]]; })]);
@@ -739,7 +830,7 @@ function instrumentContext(sn) {
   out.push(`Data through ${fmtD(end)}.`);
   if (!S) {
     const runs = runsBySn[sn] || [], last = runs[runs.length - 1];
-    if (last) out.push(`Latest QC ${fmtDT(last.date)}: ${runStatus(last).word}${last.ok ? '' : ' (' + failReason(last) + ')'}. Bead lot ${last.lot}, expires ${last.exp}.`);
+    if (last) out.push(`Latest QC ${fmtDT(last.date)}: ${runStatus(last).word}${last.ok ? '' : ' (' + failReason(last) + ')'}. Bead lot ${last.lot}${last.exp ? ', expires ' + last.exp : ''}.`);
     { const al = alertsFor(runs, sn); out.push('', 'Current alerts:', ...(al.length ? al.map(a => `- [${a.sev}] ${a.t}: ${a.p}`) : ['- none']), ''); }
     out.push('Daily QC by month (runs / passed / caution / failed / days without a pass):');
     for (const [m, rs] of byMonth(runs.filter(r => !isIR(r)), r => r.date, since)) {
@@ -747,14 +838,17 @@ function instrumentContext(sn) {
       out.push(`${m}: ${rs.length} / ${rs.filter(r => r.ok).length} / ${rs.filter(r => runStatus(r).level === 'caution').length} / ${rs.filter(r => runStatus(r).level === 'fail').length} / ${[...days.values()].filter(d => !d.some(r => r.ok)).length}`);
     }
     const lasers = [...new Set(runs.flatMap(r => Object.keys(r.L || {})))];
-    out.push('', 'Laser delay (µs) and power (mW), monthly median of passing runs:');
-    for (const L of lasers) out.push(`${lname(L)} laser: ` + byMonth(runs.filter(r => r.ok && r.L[L]), r => r.date, since).map(([m, rs]) => `${m} ${f1(median(rs.map(r => r.L[L][0])))}/${f1(median(rs.map(r => r.L[L][1])))}`).join(', '));
+    const SM = runs.some(isSpec) ? SPEC_META[(runs.find(isSpec) || {}).inst] || {} : null;   // spectral: the file's own laser values, units only where stated
+    const lv = SM ? (SM.l0 ? `${SM.l0[0]}${SM.l0[1] ? ' (' + SM.l0[1] + ')' : ''} / ${SM.l1[0]}${SM.l1[1] ? ' (' + SM.l1[1] + ')' : ''}` : '') : 'Laser delay (µs) and power (mW)';
+    if (lv) out.push('', `${lv[0].toUpperCase() + lv.slice(1)}, monthly median of passing runs:`);
+    for (const L of lv ? lasers.filter(L => runs.some(r => r.L[L] && (r.L[L][1] != null || r.L[L][0] != null))) : []) out.push(`${lname(L)} laser: ` + byMonth(runs.filter(r => r.ok && r.L[L]), r => r.date, since).map(([m, rs]) => `${m} ${f1(median(rs.map(r => r.L[L][0])))}/${f1(median(rs.map(r => r.L[L][1])))}`).join(', '));
     const ok = runs.filter(r => r.ok && !isIR(r)), recent = ok.slice(-10), old = ok.filter(r => r.date < new Date(end - 90 * DAY) && r.date >= new Date(end - 180 * DAY));
-    out.push('', 'Channels: latest gain, gain change vs 3–6 months ago (%), latest rCV % (limit):');
+    const gw = SM ? (SM.gain || 'gain').toLowerCase() : 'gain';
+    out.push('', `Channels: latest ${gw}, ${gw} change vs 3–6 months ago (%), latest rCV % (limit):`);
     for (const ch of [...new Set(recent.flatMap(r => Object.keys(r.C)))]) {
       const g = median(recent.map(r => r.C[ch] && r.C[ch][0]).filter(v => v != null)), g0 = median(old.map(r => r.C[ch] && r.C[ch][0]).filter(v => v != null));
       const lr = recent[recent.length - 1].C[ch] || [];
-      out.push(`${ch}: gain ${f1(g, 0)} (${g0 ? (g / g0 * 100 - 100 > 0 ? '+' : '') + f1(g / g0 * 100 - 100) + '%' : 'n/a'}), rCV ${f1(lr[3], 2)} (${lr[4] ?? '-'})`);
+      out.push(`${ch}: ${gw} ${f1(g, SM && /Gain/.test(SM.gain || '') ? 2 : 0)} (${g0 ? (g / g0 * 100 - 100 > 0 ? '+' : '') + f1(g / g0 * 100 - 100) + '%' : 'n/a'}), rCV ${f1(lr[3], 2)} (${lr[4] ?? '-'})`);
     }
     const lots = new Map(); for (const r of runs) { const x = lots.get(r.lot) || {a:r.date, b:r.date, n:0}; x.b = r.date; x.n++; lots.set(r.lot, x); }
     out.push('', 'Bead lots (first use – last use, runs): ' + [...lots.entries()].filter(([, x]) => x.b >= since).map(([l, x]) => `${l} ${fmtD(x.a)}–${fmtD(x.b)} (${x.n})`).join('; '));
@@ -805,7 +899,7 @@ ${ctx}`;
     const r = await sample(prompt, {modelTier:'default', cache:false, onText:({text}) => { outEl.textContent = text; }});
     outEl.textContent = r.text + (r.truncated ? '\n[truncated]' : '') + `\n\nGenerated ${fmtDT(new Date())} by Claude from the data shown on this page. Check against the charts before acting on it.`;
   } catch (err) {
-    outEl.textContent = err && err.code === 'not_granted' ? 'Claude access was not granted for this page.' : err && err.code === 'rate_limited' ? 'Rate limit reached. Try again later.' : 'Summary failed' + (err && err.message ? ': ' + err.message : '.');
+    outEl.textContent = err && err.code === 'not_granted' ? 'Claude access was not granted for this page.' : err && err.code === 'not_configured' ? err.message : err && err.code === 'rate_limited' ? 'Rate limit reached. Try again later.' : 'Summary failed' + (err && err.message ? ': ' + err.message : '.');
   }
   btn.disabled = false;
 });
@@ -815,7 +909,7 @@ function setupTabs() {
   const names = [...$('view').querySelectorAll('[data-tab]')].map(e => e.dataset.tab).concat('Service record');
   if (!names.includes(curTab)) curTab = names[0];
   const n = (serviceByKey[state.sn] || []).length;
-  $('tabs').innerHTML = names.map(t => `<button role="tab" data-tabname="${esc(t)}" aria-selected="${t === curTab}">${esc(t)}${t === 'Service record' && n ? ` (${n})` : ''}${t === 'Notes' && (NOTES[state.sn] || []).length ? ` (${NOTES[state.sn].length})` : ''}</button>`).join('');
+  $('tabs').innerHTML = names.map(t => `<button role="tab" data-tabname="${esc(t)}" aria-selected="${t === curTab}">${esc(t === 'Detectors' && SORTERS[state.sn] ? 'Lasers and detectors' : t)}${t === 'Service record' && n ? ` (${n})` : ''}${t === 'Notes' && (NOTES[state.sn] || []).length ? ` (${NOTES[state.sn].length})` : ''}</button>`).join('');
   showTab(curTab);
 }
 function showTab(t) {
@@ -832,7 +926,7 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-tabn
 // data/sorters.json is made by src/build_dashboard_data.py from the Sony software logs (src/import_sony_logs.py).
 // A calibration "session" = attempts less than 90 min apart; it succeeded if any attempt did (retries aren't failures of the day).
 const SORTERS = {};
-const sst = {size:'', metric:'hp', ch:0};
+const sst = {size:'', metric:'hp', ch:0, src:'log'};   // src: 'log' (collected logs) | 'x' (software export), D27
 const STEP_NAME = {ChipAlignment:'chip alignment', DropletCalibration:'droplet calibration', SideStreamCalibration:'side-stream calibration', SortDelayCalibration:'sort delay calibration'};
 const SM = [
   {k:'hp', name:'Bead HP-CV (%)', short:'Bead HP-CV', unit:'%', get:c => c.hp, dp:2, tip:'Setup bead CV at the optimal chip position. An increase indicates optical or alignment degradation.'},
@@ -844,7 +938,7 @@ const SM = [
   {k:'fl', name:'Detector bead mean', short:'Detector mean', chs:() => Array.from({length:12}, (_, i) => 'FL' + (i + 1)), get:c => c.fl && c.fl[sst.ch], dp:0, tip:'Setup bead mean per detector at calibration. A decline in one detector points to that detector or its filter; a decline in all detectors on one laser points to the laser.'},
   {k:'sh', name:'Sheath air pressure (kPa)', short:'Sheath pressure', unit:'kPa', get:c => c.sh, dp:1},
   {k:'df', name:'Side-stream deflection', short:'Deflection', chs:S => S.model === 'SH800' ? ['Left stream', 'Right stream'] : ['Far left', 'Left', 'Right', 'Far right'], get:c => c.df && c.df[sst.ch], dp:0, tip:'Side-stream deflection setting (stream angle) chosen by side-stream calibration (MA900 Operator\'s Guide p. 142).'},
-  {k:'lp', name:'Laser power', short:'Laser power', chs:S => Object.keys(Object.assign({}, ...S.cals.map(c => c.lp || {}))).sort(), get:(c, S) => c.lp && c.lp[sorterChs(S)[sst.ch]], unitOf:(S) => { const nm = sorterChs(S)[sst.ch]; const c = S.cals.find(c => c.lu && c.lu[nm]); return c ? c.lu[nm] : ''; }, dp:0, ma900:true, tip:'Laser output logged at calibration. The MA900 laser module uses Automatic Power Control to hold output constant (Operator\'s Guide p. 211), so the value should stay flat; a drop means the laser can no longer reach its set power.'},
+  {k:'lp', name:'Laser power', short:'Laser power', chs:S => Object.keys(Object.assign({}, ...S.cals.map(c => c.lp || {}))).sort(), get:(c, S) => c.lp && c.lp[sorterChs(S)[sst.ch]], unitOf:(S) => { const nm = sorterChs(S)[sst.ch]; const c = S.cals.find(c => c.lu && c.lu[nm]); return c ? c.lu[nm] : ''; }, dp:0, tip:'Laser output logged at calibration. The MA900 laser module uses Automatic Power Control to hold output constant (Operator\'s Guide p. 211), so the value should stay flat; a drop means the laser can no longer reach its set power. SH800: measured power from the laser monitor read during chip alignment (log field LaserPowerMeas); the log gives no unit, so compare each laser with its own history.'},
   {k:'amb', name:'Room temperature (°C)', short:'Room temperature', unit:'°C', get:c => c.amb, dp:1, tip:'Recommended operating range 19.5–27.5 °C; lasers shut down above 35 °C or below 10 °C. Sudden changes in room temperature change droplet shape and require a new sort calibration (MA900 Operator\'s Guide pp. 11, 227, 237).'},
 ];
 const WCAT = [['Leak', /leak/i], ['Laser / temperature', /laser|LD\d|temperature|prism/i], ['Pressure / air', /pressure|air hose|regulator/i], ['Chip / tube handling', /chip|tube|sample stage|support guide|loader|door/i], ['Other', /./]];
@@ -855,6 +949,7 @@ const pT = s => parseT(s);
 
 function prepSorter(key, S) {
   for (const c of S.cals) c.date = pT(c.t);
+  for (const c of S.x || []) c.date = pT(c.t);
   for (const p of S.periods) { p.date = pT(p.t); p.dateE = p.te ? pT(p.te) : p.date; }
   for (const e of S.events) { e.date = pT(e.t); e.cat = wcat(e.m); }
   const ss = []; let cur = null;
@@ -926,7 +1021,7 @@ function renderSorter(inst) {
   const last = S.sessions[S.sessions.length - 1], lastGood = [...S.cals].reverse().find(c => c.r === 'S');
   const s30 = S.sessions.filter(s => s.start >= new Date(S.end - 30 * DAY));
   const lastP = S.periods[S.periods.length - 1];
-  const lasers = lastGood && lastGood.lp ? Object.keys(lastGood.lp).sort().map(nm => `${nm} nm ${lastGood.lp[nm]}${lastGood.lu[nm] === '%' ? '%' : ' mW'}`).join(' · ') : '';
+  const lasers = lastGood && lastGood.lp ? Object.keys(lastGood.lp).sort().map(nm => `${nm} nm ${lastGood.lp[nm]}${lastGood.lu[nm] === '%' ? '%' : lastGood.lu[nm] ? ' mW' : ''}`).join(' · ') : '';
   const w30 = S.events.filter(e => e.date >= new Date(S.end - 30 * DAY));
   const wc = Object.entries(w30.reduce((a, e) => (a[e.cat] = (a[e.cat] || 0) + 1, a), {})).sort((a, b) => b[1] - a[1]);
   const svc = (serviceByKey[inst.sn] || []).filter(x => x.d).pop();
@@ -958,19 +1053,19 @@ function renderSorter(inst) {
   <nav class="tabs" id="tabs" role="tablist"></nav>
   <section class="panel" data-tab="Detectors">
     <div class="head stack">
-      <div><h2>Detectors</h2><p class="lbl">Values at each successful calibration on the selected chip size: setup bead HP-CV, laser power and setup bead mean per detector. Red triangles: failed calibration sessions. Vertical lines: service records.</p></div>
-      <div class="controls"><div class="seg" id="ssize" aria-label="Chip size">${S.sizeOrder.map(z => `<button data-z="${esc(z)}" aria-pressed="${z === sst.size}">${esc(z)} µm</button>`).join('')}</div>${rangeCtl('srange')}</div>
+      <div><h2>Lasers and detectors</h2><p class="lbl">${sst.src === 'x' && S.x ? `Software export (Cell Sorter Software Log window, CSV; ${esc(fmtD(S.x[0].date))} – ${esc(fmtD(S.x[S.x.length - 1].date))}): values at each successful chip alignment, as the software reports them. Per-channel HP-CV and CV are only in the export. Charts span the export period. Red triangles: aborted or failed runs in the export.` : 'Values at each successful calibration on the selected chip size: setup bead HP-CV, then laser power per laser, then setup bead mean per detector' + (/MA900/.test(S.model) ? ' (MA900: grouped by detection spot, each with its two lasers and its detector array)' : '') + '. Red triangles: failed calibration sessions.'}${S.x ? ' Data source: collected logs and software exports are shown separately, never mixed; some values with the same name differ in definition (see Help).' : ''} Vertical lines: service records.</p></div>
+      <div class="controls">${S.x ? `<div class="seg srcsel" aria-label="Data source"><button data-src="log" aria-pressed="${sst.src !== 'x'}">Collected logs</button><button data-src="x" aria-pressed="${sst.src === 'x'}">Software export</button></div>` : ''}<div class="seg" id="ssize" aria-label="Chip size">${S.sizeOrder.map(z => `<button data-z="${esc(z)}" aria-pressed="${z === sst.size}">${esc(z)} µm</button>`).join('')}</div>${rangeCtl('srange')}</div>
     </div>
-    <div class="mgrid m4">${detHTML}</div>
+    ${detHTML}
     <div class="legend">${SORTER_LEGEND(false)}</div>
   </section>
 
   <section class="panel" data-tab="Sorting">
     <div class="head stack">
-      <div><h2>Sorting</h2><p class="lbl">Droplet and stream settings at each successful calibration on the selected chip size, drive during sorts (bar = min–max per sort), sheath pressure and room temperature. Red triangles: failed calibration sessions. Vertical lines: service records.</p></div>
-      <div class="controls"><div class="seg" id="hsize" aria-label="Chip size">${S.sizeOrder.map(z => `<button data-z="${esc(z)}" aria-pressed="${z === sst.size}">${esc(z)} µm</button>`).join('')}</div>${rangeCtl('srange2')}</div>
+      <div><h2>Sorting</h2><p class="lbl">${sst.src === 'x' && S.x ? 'Software export: sort calibration settings at each successful sort calibration, as the Cell Sorter Software reports them (final droplet drive after sort timing; deflection relative to the software zero). Charts span the export period. Red triangles: aborted or failed runs in the export.' : `Droplet and stream settings at each successful calibration on the selected chip size, drive during sorts (bar = min–max per sort), sheath pressure and room temperature. Red triangles: failed calibration sessions. Vertical lines: service records.`}</p></div>
+      <div class="controls">${S.x ? `<div class="seg srcsel" aria-label="Data source"><button data-src="log" aria-pressed="${sst.src !== 'x'}">Collected logs</button><button data-src="x" aria-pressed="${sst.src === 'x'}">Software export</button></div>` : ''}<div class="seg" id="hsize" aria-label="Chip size">${S.sizeOrder.map(z => `<button data-z="${esc(z)}" aria-pressed="${z === sst.size}">${esc(z)} µm</button>`).join('')}</div>${rangeCtl('srange2')}</div>
     </div>
-    <div class="mgrid">${sortHTML}</div>
+    ${sst.src === 'x' && S.x ? sortHTML : `<div class="mgrid">${sortHTML}</div>`}
     <div class="legend">${SORTER_LEGEND(true)}</div>
   </section>
 
@@ -992,37 +1087,119 @@ function renderSorter(inst) {
   setupTabs();
 }
 // PC Health tab (placeholder): readout of the instrument PC, to be filled by the collection script once it exists.
+// PC health: data/pchealth.json, made by src/build_dashboard_data.py from the USB collector's reports (data/pc_reports/).
+const PCH = {};
 function pcHealthHTML(inst) {
+  const h = PCH[inst.nick];
+  if (!h) return `<section class="panel" data-tab="PC health">
+    <div class="head"><div><h2>PC health</h2><p class="lbl">No PC report for ${esc(inst.nick)}. Reports come from the USB collector (version 2026-12-22b or later) run on the instrument PC.</p></div></div>
+    <p class="lbl">Contents of a report: Windows version, uptime and pending restart; CPU and memory; drive capacity and free space; disk hardware health; Windows updates; antivirus; network; instrument software versions; Windows errors and warnings (30 days); disk events; unexpected shutdowns (90 days).</p>
+  </section>`;
+  const W = h.windows || {}, C = h.computer || {}, ev = h.events || {};
+  const n = (v, dp = 0) => v == null ? '–' : Number(v).toLocaleString(undefined, {maximumFractionDigits:dp, minimumFractionDigits:dp});
+  const tag = (cls, t) => `<span class="tag${cls ? ' ' + cls : ''}">${esc(t)}</span>`;
+  const drives = (h.drives || []).filter(x => !x.collector_drive);
+  const disks = (h.disks || []).filter(x => x.bus !== 'USB');
+  const sysd = drives.find(x => x.drive === 'C:');
+  const days = t => t ? Math.round((Date.now() - new Date(t.replace(' ', 'T'))) / 864e5) : null;
+  // findings, most severe first
+  const F = [];
+  if (sysd && sysd.free_pct < 5) F.push(['crit', 'System drive', `C: ${sysd.free_pct}% free (${n(sysd.free_gb, 1)} GB)`]);
+  else if (sysd && sysd.free_pct < 15) F.push(['warn', 'System drive', `C: ${sysd.free_pct}% free (${n(sysd.free_gb, 1)} GB)`]);
+  for (const d of drives) if (d.drive !== 'C:' && d.type === 'fixed' && d.free_pct < 10) F.push(['warn', 'Data drive', `${d.drive} ${d.free_pct}% free`]);
+  for (const d of disks) if (d.health && d.health !== 'Healthy') F.push(['crit', 'Disk hardware', `Disk ${d.disk} (${d.name}): ${d.health}, ${d.status}`]);
+  const dEv = h.disk_events || [];
+  if (dEv.length) F.push(['warn', 'Disk events (30 d)', dEv.map(x => `${x.source_id} ×${x.count}${x.disks && x.disks.length ? ' on ' + x.disks.join(', ') : ''}`).join('; ')]);
+  const sd = (h.unexpected_shutdowns_90d || {}).count;
+  if (sd) F.push(['warn', 'Unexpected shutdowns (90 d)', `${sd}; latest ${h.unexpected_shutdowns_90d.dates[0]}`]);
+  const av = h.antivirus || [];
+  if (av.length && !av.some(x => x.enabled)) F.push(['warn', 'Antivirus', 'No antivirus product reported as on']);
+  if ((W.restart_pending || []).length) F.push(['', 'Restart pending', W.restart_pending.join(', ')]);
+  const up = h.updates || {};
+  if (up.last_installed && days(up.last_installed) > 365) F.push(['', 'Windows updates', `Last installed ${up.last_installed.slice(0, 10)} (${up.last_id})`]);
+  const findings = F.length ? `<table class="about"><tr><th>Finding</th><th>Detail</th></tr>${F.map(([c, k, v]) => `<tr><td>${c ? tag(c, c === 'crit' ? 'action' : 'warning') + ' ' : ''}${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</table>` : '<p class="lbl">No findings.</p>';
+  const evRows = ['System', 'Application'].map(L => { const e = ev[L]; if (!e) return '';
+    return `<tr><td>${L}</td><td>${n(e.errors)}</td><td>${n(e.warnings)}${e.capped ? ' (count capped)' : ''}</td><td>${(e.top_sources || []).slice(0, 4).map(t => `${esc(t.source)} ${n(t.count)}`).join(' · ')}</td></tr>`; }).join('');
+  const sw = (h.software || []).filter(x => !/Driver Package/i.test(x.name));
   return `<section class="panel" data-tab="PC health">
-    <div class="head"><div><h2>PC health</h2><p class="lbl">Instrument PC status for ${esc(inst.nick)}. No data: this readout will be filled by the collection script on the instrument PC (not yet deployed).</p></div></div>
+    <div class="head"><div><h2>PC health</h2><p class="lbl">${esc(inst.nick)}${h.pc ? ' · PC ' + esc(h.pc) : ''} · report ${esc(h.collected || '')} · USB collector ${esc(h.collector || '')}</p></div></div>
+    <h3>Findings</h3>${findings}
+    <h3>System</h3>
     <table class="about">
-      <tr><th>Planned item</th><th>Source on the instrument PC</th><th>Why it matters</th></tr>
-      <tr><td><b>Disk capacity and free space</b> (per drive)</td><td>Windows drive information</td><td>A full data drive stops acquisition and QC file writing; instrument software slows down when the system drive is nearly full.</td></tr>
-      <tr><td><b>Windows errors and warnings</b></td><td>Windows Event Log (System and Application)</td><td>Disk, USB, driver and application errors often precede software crashes or lost data.</td></tr>
-      <tr><td><b>Last restart and uptime</b></td><td>Windows</td><td>Long uptimes and pending restarts after updates are a common cause of instrument software problems.</td></tr>
-      <tr><td><b>Windows and instrument software versions</b></td><td>Windows; CytExpert / Cell Sorter Software</td><td>Version changes can change QC file formats and instrument behaviour; useful alongside service records.</td></tr>
-      <tr><td><b>QC data collection status</b></td><td>Collection script</td><td>Last successful copy and any copy errors, so missing QC data is noticed.</td></tr>
+      <tr><td>Windows</td><td>${esc(W.caption || '')} · build ${esc(W.build || '')} · installed ${esc((W.installed || '').slice(0, 10))}</td></tr>
+      <tr><td>Last restart</td><td>${esc(W.last_restart || '')} · uptime ${n(W.uptime_days, 1)} days${(W.restart_pending || []).length ? ' · restart pending' : ''}</td></tr>
+      <tr><td>Computer</td><td>${esc([C.manufacturer, C.model].filter(Boolean).join(' '))}${C.bios ? ' · BIOS ' + esc(C.bios) : ''}</td></tr>
+      <tr><td>CPU</td><td>${esc(C.cpu || '')}${C.cores ? ` · ${C.cores} cores` : ''}${C.cpu_load_pct != null ? ` · load at collection ${n(C.cpu_load_pct)}%` : ''}</td></tr>
+      <tr><td>Memory</td><td>${n(C.ram_gb, 1)} GB · ${n(C.ram_used_pct)}% in use at collection</td></tr>
+      <tr><td>Instrument software</td><td>${sw.map(x => esc(x.name + ' ' + (x.version || ''))).join(' · ') || '–'}</td></tr>
+      <tr><td>Windows updates</td><td>${up.last_installed ? `last installed ${esc(up.last_installed.slice(0, 10))} (${esc(up.last_id)}) · ${n(up.count)} listed` : '–'}</td></tr>
+      <tr><td>Antivirus</td><td>${av.map(x => `${esc(x.product)}: ${x.enabled ? 'on' : 'off'}`).join(' · ') || '–'}</td></tr>
     </table>
-    <p class="lbl" style="margin-top:8px">Collected read-only, together with the QC files, at each scheduled run. Requires the same IT approval as the collection script (see About).</p>
+    <h3>Drives</h3>
+    <table class="about"><tr><th>Drive</th><th>Type</th><th>Size (GB)</th><th>Free (GB)</th><th>Free</th></tr>
+      ${drives.map(d => `<tr><td>${esc(d.drive)}${d.label ? ' ' + esc(d.label) : ''}</td><td>${esc(d.type || '')}</td><td>${n(d.size_gb, 1)}</td><td>${n(d.free_gb, 1)}</td><td>${d.type === 'fixed' && d.free_pct < 15 ? tag(d.free_pct < 5 ? 'crit' : 'warn', d.free_pct + '%') : esc(d.free_pct + '%')}</td></tr>`).join('')}</table>
+    <h3>Disk hardware</h3>
+    <table class="about"><tr><th>Disk</th><th>Model</th><th>Type</th><th>Size (GB)</th><th>Health</th></tr>
+      ${disks.map(d => `<tr><td>Disk ${esc(d.disk)}</td><td>${esc(d.name)}</td><td>${esc(d.bus + ' ' + d.media)}</td><td>${n(d.size_gb)}</td><td>${esc(d.health)} · ${esc(d.status)}${d.temperature_c != null ? ` · ${d.temperature_c} °C` : ''}${d.wear_pct != null ? ` · wear ${d.wear_pct}%` : ''}</td></tr>`).join('')}</table>
+    <p class="lbl">USB drives (including the collector's drive) are not listed. Temperature and wear are shown only when Windows reports them without administrator rights.</p>
+    <h3>Windows errors and warnings, 30 days before the report</h3>
+    <table class="about"><tr><th>Log</th><th>Errors</th><th>Warnings</th><th>Top sources</th></tr>${evRows}</table>
+    ${dEv.length ? `<h3>Disk and file-system events</h3><table class="about"><tr><th>Source, ID</th><th>Count</th><th>First</th><th>Last</th><th>Message</th></tr>${dEv.map(x => `<tr><td>${esc(x.source_id)}${x.disks && x.disks.length ? ' · ' + esc(x.disks.join(', ')) : ''}</td><td>${n(x.count)}</td><td>${esc((x.first || '').slice(0, 10))}</td><td>${esc((x.last || '').slice(0, 10))}</td><td>${esc(x.message)}</td></tr>`).join('')}</table>
+    <p class="lbl">Disk numbers follow the order at the time of the event; a USB drive connected then takes the next number.</p>` : ''}
+    <p class="lbl" style="margin-top:8px">Collected read-only by the USB collector together with the QC files. Full text report: data/pc_reports/.</p>
   </section>`;
 }
 // Sorter charts. kind 'det': detector metrics; 'sort': droplet, stream and environment metrics.
 function sorterGridHTML(S, kind, minis) {
-  const win = () => sRange(S);
-  const fails = () => S.sessions.filter(x => !x.ok).map(f => ({d:f.start, tip:`<b>Calibration failed ${esc(fmtDT(f.start))}</b><br>At ${esc(f.failedAt)} · ${f.tries} attempt${f.tries > 1 ? 's' : ''}`}));
+  const X = sst.src === 'x' && S.x, SRC = X ? S.x : S.cals;
+  // software export: the charts span the export's own dates (exports cover short periods; the range buttons apply to collected logs)
+  const win = () => X ? [new Date(S.x[0].date - 2 * DAY), new Date(+S.x[S.x.length - 1].date + 2 * DAY)] : sRange(S);   // one source at a time, values as that source reports them (D27)
+  const fails = () => X ? S.x.filter(c => c.r !== 'S').map(c => ({d:c.date, tip:`<b>${esc(c.kind === 'chip' ? 'Chip alignment' : 'Sort calibration')} ${c.r === 'A' ? 'aborted' : 'failed'} ${esc(fmtDT(c.date))}</b><br>Software export${c.e ? '<br>' + esc(c.e) : ''}`}))
+    : S.sessions.filter(x => !x.ok).map(f => ({d:f.start, tip:`<b>Calibration failed ${esc(fmtDT(f.start))}</b><br>At ${esc(f.failedAt)} · ${f.tries} attempt${f.tries > 1 ? 's' : ''}`}));
+  const missing = names => `<p class="lbl xmiss">Not in the software export: ${esc(names)}. Switch Data source to Collected logs to see ${names.includes(',') ? 'them' : 'it'}.</p>`;
   const add = (id, title, unit, dp, ptsOf, color) => { minis.push({id, build:() => { const [a, b] = win(); return {pts:ptsOf(), a, b, marks:markersFor(state.sn).filter(x => x.user), fails:fails(), dp, unit}; }}); return cellHTML(id, title, color); };
-  const cal = (get, title, unit, dp) => () => S.cals.filter(c => c.r === 'S' && c.z === sst.size).map(c => ({d:c.date, v:get(c), c})).filter(p => p.v != null && isFinite(p.v))
-    .map(p => ({...p, tip:`<b>${esc(fmtDT(p.d))}</b><br>${esc(title)}: <b>${esc(p.v.toFixed(dp))}${unit ? ' ' + esc(unit) : ''}</b><br>${esc(p.c.z)} µm chip ${esc(p.c.chip || '')}`}));
+  const cal = (get, title, unit, dp) => () => SRC.filter(c => c.r === 'S' && c.z === sst.size).map(c => ({d:c.date, v:get(c), c})).filter(p => p.v != null && isFinite(p.v))
+    .map(p => ({...p, tip:`<b>${esc(fmtDT(p.d))}</b><br>${esc(title)}: <b>${esc(p.v.toFixed(dp))}${unit ? ' ' + esc(unit) : ''}</b><br>${esc(p.c.z)} µm chip ${esc(p.c.chip || '')}<br>Source: ${X ? 'software export' : 'collected log'}`}));
   const sm = k => SM.find(x => x.k === k);
   const one = (k, get) => { const m = sm(k); return add(mid('S', k), m.name, m.unit || '', m.dp, cal(get || m.get, m.name, m.unit || '', m.dp)); };
   let html = '';
-  if (kind === 'det') {
-    html += one('hp');
-    if (S.model === 'MA900') for (const nm of Object.keys(Object.assign({}, ...S.cals.map(c => c.lp || {}))).sort()) {
-      const u = (S.cals.find(c => c.lu && c.lu[nm]) || {lu:{}}).lu[nm] || '';
-      html += add(mid('S', 'lp', nm), `${nm} nm laser power`, u, 0, cal(c => c.lp && c.lp[nm], `${nm} nm laser power`, u, 0), laserColor(nmLaser(nm)));
+  if (kind === 'det' && X) {   // software export: per-channel HP-CV and CV, FL means; no laser values
+    const chs = [...new Set(S.x.flatMap(c => Object.keys(c.hpc || {})))];
+    html += `<h3 class="mhead">Bead HP-CV per channel</h3><div class="mgrid m4">` + chs.map(ch => add(mid('S', 'xhp', ch), `${ch} HP-CV (%)`, '%', 2, cal(c => c.hpc && c.hpc[ch], `${ch} HP-CV`, '%', 2))).join('') + '</div>';
+    html += `<h3 class="mhead">Bead CV per channel</h3><div class="mgrid m4">` + chs.map(ch => add(mid('S', 'xcv', ch), `${ch} CV (%)`, '%', 2, cal(c => c.cvc && c.cvc[ch], `${ch} CV`, '%', 2))).join('') + '</div>';
+    html += `<h3 class="mhead">Lasers</h3>` + missing('laser power');
+    let det = '';
+    for (let i = 0; i < 12; i++) if (S.x.some(c => c.fl && c.fl[i] != null)) det += add(mid('S', 'fl', i), `FL${i + 1} bead mean`, '', 0, cal(c => c.fl && c.fl[i], `FL${i + 1} bead mean`, '', 0));
+    if (det) html += `<h3 class="mhead">Detectors</h3><div class="mgrid m4">${det}</div>`;
+  } else if (kind === 'det') {   // rows: bead HP-CV | lasers (one row) | detectors (user, 2026-12-22)
+    html += `<div class="mgrid m4">${one('hp')}</div>`;
+    const nms = Object.keys(Object.assign({}, ...S.cals.map(c => c.lp || {}))).sort();
+    const flCell = i => S.cals.some(c => c.fl && c.fl[i] != null) ? add(mid('S', 'fl', i), `FL${i + 1} bead mean`, '', 0, cal(c => c.fl && c.fl[i], `FL${i + 1} bead mean`, '', 0)) : '';
+    const lpCell = nm => { const u = (S.cals.find(c => c.lu && c.lu[nm]) || {lu:{}}).lu[nm] || ''; return add(mid('S', 'lp', nm), `${nm} nm laser power`, u, 0, cal(c => c.lp && c.lp[nm], `${nm} nm laser power`, u, 0), laserColor(nmLaser(nm))); };
+    if (/MA900/.test(S.model)) {
+      // MA900: two detection spots, each fed by two lasers and read by its own detector array (Operator's Guide pp. 211-212):
+      // spot 1 = 488 + 561 nm -> FL1-FL5; spot 2 = 405 + 638 nm -> FL6-FL12. Filters: standard pattern, p. 216.
+      const SPOTS = [{n:1, las:['488', '561'], fl:[0, 1, 2, 3, 4], f:'FL1 525/50, FL2 585/30, FL3 617/30, FL4 685/40, FL5 785/60'},
+                     {n:2, las:['405', '638'], fl:[5, 6, 7, 8, 9, 10, 11], f:'FL6 450/50, FL7 525/50, FL8 585/30, FL9 617/30 (405 nm); FL10 665/30, FL11 720/60, FL12 785/60 (638 nm; also 405 nm Qdots)'}];
+      for (const sp of SPOTS) {
+        const las = sp.las.filter(nm => nms.includes(nm)), fls = sp.fl.map(flCell).join('');
+        if (!las.length && !fls) continue;
+        html += `<div class="spotgrp"><h3 class="mhead">Spot ${sp.n}: ${las.map(nm => `<span style="color:${laserColor(nmLaser(nm))}">${nm} nm</span>`).join(' and ')} lasers</h3>`
+          + `<p class="lbl">Detectors on this spot read light excited by both lasers. Filters from the core configuration spreadsheet (see Instrument Configs): ${sp.f}.</p>`
+          + `<div class="mgrid" style="grid-template-columns:repeat(${Math.max(las.length, 3)},minmax(0,1fr))">${las.map(lpCell).join('')}</div>`
+          + (fls ? `<div class="mgrid m4">${fls}</div>` : '') + '</div>';
+      }
+    } else {
+      if (nms.length) html += `<h3 class="mhead">Lasers</h3><div class="mgrid" style="grid-template-columns:repeat(${Math.max(nms.length, 3)},minmax(0,1fr))">${nms.map(lpCell).join('')}</div>`;
+      const det = Array.from({length:12}, (_, i) => flCell(i)).join('');
+      if (det) html += `<h3 class="mhead">Detectors</h3><p class="lbl">Detector-to-laser assignment not shown: not stated in the logs or in the core configuration spreadsheet.${/SH800/.test(S.model) ? ' Filters (core configuration spreadsheet, configuration 2, the default; see Instrument Configs): FL1 450/50, FL2 525/50, FL3 600/60, FL4 665/30, FL5 720/60, FL6 785/60.' : ''}</p><div class="mgrid m4">${det}</div>`;
     }
-    for (let i = 0; i < 12; i++) if (S.cals.some(c => c.fl && c.fl[i] != null)) html += add(mid('S', 'fl', i), `FL${i + 1} bead mean`, '', 0, cal(c => c.fl && c.fl[i], `FL${i + 1} bead mean`, '', 0));
+  } else if (X) {   // software export: sort calibration settings as the software reports them
+    html += `<div class="mgrid">` + add(mid('S', 'dr'), 'Droplet drive (final, after sort timing)', '', 2, cal(c => c.dr, 'Droplet drive (final)', '', 2)) + one('ck')
+      + add(mid('S', 'bo'), 'Droplet camera position (break-off)', '', 0, cal(c => c.bo, 'Droplet camera position', '', 0)) + one('sd') + add(mid('S', 'sp'), 'Sort phase (deg)', 'deg', 0, cal(c => c.sp, 'Sort phase', 'deg', 0))
+      + add(mid('S', 'xg'), 'Charge (% peak)', '%', 0, cal(c => c.g, 'Charge', '%', 0)) + add(mid('S', 'ssld'), 'Side stream LD position', '', 0, cal(c => c.ssld, 'Side stream LD position', '', 0));
+    for (const nm of [...new Set(S.x.flatMap(c => Object.keys(c.dfx || {})))]) html += add(mid('S', 'xdf', nm), `Deflection ${nm}`, '', 0, cal(c => c.dfx && c.dfx[nm], `Deflection ${nm}`, '', 0));
+    html += '</div>' + missing('drive during sorts, sheath pressure, room temperature');
   } else {
     html += one('dr');
     html += add(mid('S', 'drv'), 'Drive during sorts', '', 1, () => S.periods.filter(p => p.z === sst.size && p.md != null).map(p => ({d:p.date, v:p.md, lo:p.mi, hi:p.ma,
@@ -1162,6 +1339,8 @@ document.addEventListener('click', e => {
   if (e.target.closest('#hometitle')) { goHome(); return; }
   const link = e.target.closest('[data-link]');
   if (link) { const sel = link.closest('.ask').querySelector('select'); link.disabled = true; linkSerial(link.dataset.link, sel.value); return; }
+  const sb = e.target.closest('.srcsel button');
+  if (sb) { sst.src = sb.dataset.src; renderSorter(instOf(state.sn)); return; }
   const sz = e.target.closest('#ssize button, #hsize button');
   if (sz) { sst.size = sz.dataset.z; document.querySelectorAll('#ssize button, #hsize button').forEach(b => b.setAttribute('aria-pressed', b.dataset.z === sst.size)); drawMinis(); return; }
   const lb = e.target.closest('#lasersel button');
@@ -1199,6 +1378,299 @@ document.addEventListener('drop', e => {
 });
 const ro = new ResizeObserver(() => drawMinis());
 ro.observe(document.querySelector('main'));
+
+// ------------------------------------------------------------------ optical configurations (core spreadsheet)
+// The core's BroadFlow_Configs Google Sheet (lasers, detectors, filters, fluorochromes per instrument). Loaded from
+// data/configs.json (src/import_configs.py, plain sheet rows) or from the .xlsx dropped on this site; both are read by
+// parseConfigBook. Blocks are found by their header row ("Laser | Parameter Name | Bandpass Filter",
+// "Parameter | Fluorochrome | Filter", "Detector | Common Fluorochromes | Band Pass Filter", "Group | Fluorochrome | max | Laser").
+// configs/current  {file, downloaded, loaded, sheets}  (the latest dropped spreadsheet, rows only)
+let CFG_SRC = null, CFG = null, cfgState = {sel:'', alt:0, msg:''};
+const CFG_START = /^(laser|parameter|detector|group)$/i;
+const cfgLaser = v => {
+  if (v == null || v === '') return '';
+  if (typeof v === 'number') return `${+v} nm`;
+  const s = String(v).trim(), m = s.match(/^(\d{3})(?:\.0)?\s*nm$/i);
+  return m ? `${m[1]} nm` : /^\d{3}(\/\d{3})*$/.test(s) ? s + ' nm' : s;
+};
+const cfgText = v => v == null ? '' : typeof v === 'number' ? String(+v) : String(v).trim();
+function parseConfigBook(sheets) {
+  const out = [];
+  for (const sh of sheets) {
+    const R = sh.rows || [];
+    const blocks = [];
+    R.forEach((row, h) => {
+      if (!row) return;
+      for (let c = 0; c < row.length; c++) {
+        if (!CFG_START.test(cfgText(row[c]))) continue;
+        const nx = cfgText(row[c + 1]);
+        if (!/param|fluor|filter|detector/i.test(nx)) continue;   // a header row, not a data cell that happens to say "Laser"
+        let e = c + 1; while (e + 1 < row.length + 6 && !(CFG_START.test(cfgText(row[e + 1])) && /param|fluor|filter|detector/i.test(cfgText(row[e + 2])))) { e++; if (e > c + 12) break; }
+        const cols = {};
+        for (let k = c; k <= e; k++) {
+          const t = cfgText(row[k]);
+          if (!t) continue;
+          if (/^laser/i.test(t)) cols.laser = k;
+          else if (/^parameter name/i.test(t)) cols.pf = k;
+          else if (/^(parameter|detector|group)$/i.test(t)) cols.det = k;
+          else if (/fluoro/i.test(t)) cols.fluor = k;
+          else if (/filter/i.test(t)) cols.filter = k;
+          else if (!/^max$/i.test(t)) (cols.extra ||= []).push(k);
+        }
+        blocks.push({h, c, e, cols});
+        c = e;
+      }
+    });
+    for (const b of blocks) {
+      // title: text above the header within the block's columns
+      const tl = [];
+      for (let r = Math.max(0, b.h - 4); r < b.h; r++) for (let k = b.c; k <= b.e; k++) { const t = cfgText((R[r] || [])[k]); if (t && t.length > 2 && !/^select one/i.test(t)) tl.push(t); }
+      b.title = tl;
+    }
+    // a block with no title of its own that shares a header row with the block to its left continues it (MA900 FL1-5 | FL6-12)
+    const merged = [];
+    for (const b of blocks) {
+      const left = merged.filter(x => x.h === b.h && x.c < b.c).pop();
+      if (!b.title.length && left) { (left.more ||= []).push(b); continue; }
+      merged.push(b);
+    }
+    for (const b of merged) {
+      const parts = [b, ...(b.more || [])];
+      const end = r => blocks.some(x => x.h === r && x !== b && parts.every(p => p !== x) && x.c <= b.e && x.e >= b.c);
+      let title = b.title.filter(t => !/^\*\*?bold/i.test(t)).join(' · ').replace(/\s+/g, ' ');
+      const isDefault = /\*\*/.test(title);
+      title = title.replace(/\*+/g, '').trim();
+      if (title.length < 4) title = sh.name;
+      const cfg = {id:fnv(sh.name + '|' + b.h + '|' + b.c), sheet:sh.name, title, isDefault, rows:[], notes:[], lasersNote:''};
+      for (const p of parts) {
+        let laser = '';
+        for (let r = p.h + 1; r < R.length; r++) {
+          if (r !== p.h && end(r)) break;
+          const row = R[r] || [], get = k => k == null ? '' : cfgText(row[k]);
+          const lz = get(p.cols.laser), d0 = get(p.cols.det), pf = get(p.cols.pf);
+          if (/^lasers?$/i.test(d0)) {   // "Lasers | Wavelength" list under the SH800 table
+            const L = [];
+            for (let q = r + 1; q < R.length; q++) { const a = cfgText((R[q] || [])[p.c]), w = cfgText((R[q] || [])[p.c + 1]); if (!a) break; L.push(`${a} ${w}`.trim()); }
+            cfg.lasersNote = L.join(', ');
+            break;
+          }
+          if (/^\*/.test(d0 || pf || lz)) { cfg.notes.push((d0 || pf || lz).replace(/^\*+\s*/, '')); continue; }
+          if (lz) laser = cfgLaser(lz);
+          let det = d0, fluor = get(p.cols.fluor), filter = get(p.cols.filter);
+          if (pf) { const m = pf.match(/^\s*\[([^\]]+)\]\s*,?\s*(.*)$/); if (m) { det = m[1].trim(); fluor = m[2].trim(); } else fluor = pf; }
+          if (p.cols.det != null && /^group$/i.test(cfgText((R[p.h] || [])[p.cols.det])) && det) det = 'Group ' + det;
+          const extra = (p.cols.extra || []).map(get).filter(Boolean);
+          if (!det && !fluor && !filter) continue;
+          fluor = fluor.replace(/,\s*$/, '').replace(/\s*,\s*/g, ', ');
+          if (extra.length) fluor += (fluor ? '; also ' : '') + extra.join(', ');
+          // one fluorochrome per row in the Sony tables: merge rows of the same detector
+          const prev = cfg.rows.find(x => x.det && x.det === det && x.laser === laser && x.filter === filter && !/^Group/.test(det));
+          if (prev && fluor && !prev.fluor.split(', ').includes(fluor)) prev.fluor += ', ' + fluor;
+          else if (!prev) cfg.rows.push({laser, det, fluor, filter});
+        }
+      }
+      // MA900: no laser column; the two detection spots and their lasers are from the Operator's Guide (pp. 211-212)
+      if (/MA900/i.test(title + sh.name)) for (const x of cfg.rows) { const n = +((x.det.match(/^FL(\d+)/i) || [])[1]); if (n && !x.laser) x.laser = n <= 5 ? 'Spot 1: 488 and 561 nm' : 'Spot 2: 405 and 638 nm'; }
+      if (cfg.rows.length) out.push(cfg);
+    }
+  }
+  return out;
+}
+// which configuration belongs to which instrument: named in the block title, else by model
+const cfgNorm = s => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const cfgFold = s => cfgNorm(s).replace(/(.)\1+/g, '$1');   // "McGonaggall" = "McGonagall"
+const nickWord = i => !i.nick || i.nick.startsWith(i.model) || /^(CytoFLEX|FACS|ID7000)/.test(i.nick) ? ''
+  : i.nick.split(/\s+/).map(cfgFold).filter(x => x.length >= 4).sort((a, b) => b.length - a.length)[0] || '';
+function cfgFor(inst) {
+  const w = nickWord(inst);
+  const named = w ? CFG.list.filter(c => cfgFold(c.title + ' ' + c.sheet).includes(w)) : [];
+  const mk = cfgNorm(inst.model), mw = cfgNorm(inst.model.split(/\s+/).pop());
+  // a block that names another instrument (e.g. "Mrs. Norris, CytoFlex S") is not a model-wide configuration
+  const otherNamed = c => INSTRUMENTS.some(j => j !== inst && nickWord(j) && cfgFold(c.title + ' ' + c.sheet).includes(nickWord(j)));
+  const generic = CFG.list.filter(c => { const t = cfgNorm(c.title + ' ' + c.sheet); return !named.includes(c) && (t.includes(mk) || (mw.length >= 4 && t.includes(mw))) && !otherNamed(c); })
+    .sort((a, b) => b.isDefault - a.isDefault);
+  return {list:[...named, ...generic], how:named.length ? 'named' : generic.length ? 'model' : ''};
+}
+function setConfigs(src) {
+  CFG_SRC = src;
+  const list = parseConfigBook(src.sheets || []);
+  CFG = {file:src.file, downloaded:src.downloaded, loaded:src.loaded, list};
+  CFG.byInst = {};
+  for (const i of INSTRUMENTS) { const m = cfgFor(i); if (m.list.length) CFG.byInst[i.sn] = m; }
+  const used = new Set(Object.values(CFG.byInst).flatMap(m => m.list.map(c => c.id)));
+  CFG.unmatched = list.filter(c => !used.has(c.id));
+}
+const cfgName = i => i.nick || i.model;
+function cfgRowsCSV(rows) { return rows.map(r => r.map(csvCell).join(',')).join('\n'); }
+function cfgCSV(which) {
+  const head = ['instrument', 'model', 'configuration', 'sheet', 'matched_by', 'laser', 'detector', 'fluorochromes', 'filter'];
+  const lines = [head];
+  const add = (inst, c, how) => { for (const r of c.rows) lines.push([inst ? cfgName(inst) : '', inst ? inst.model : '', c.title, c.sheet, how, r.laser, r.det, r.fluor, r.filter]); };
+  if (which === 'all') {
+    for (const i of INSTRUMENTS) { const m = CFG.byInst[i.sn]; if (m) add(i, m.list[0], m.how === 'named' ? 'named in sheet' : 'model'); }
+    for (const c of CFG.unmatched) add(null, c, 'not tracked on this site');
+  } else {
+    const inst = instOf(which), m = inst && CFG.byInst[inst.sn];
+    if (m) add(inst, m.list[cfgState.alt] || m.list[0], m.how === 'named' ? 'named in sheet' : 'model');
+    else { const c = CFG.list.find(x => x.id === which); if (c) add(null, c, 'not tracked on this site'); }
+  }
+  return cfgRowsCSV(lines);
+}
+function cfgDownload(which) {
+  const inst = instOf(which), c = !inst && CFG.list.find(x => x.id === which);
+  const base = which === 'all' ? 'all_instruments' : inst ? cfgName(inst).replace(/\s+/g, '_') : (c ? c.title.split(' · ')[0] : 'configuration').replace(/[^A-Za-z0-9]+/g, '_');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([cfgCSV(which)], {type:'text/csv'}));
+  a.download = `optical_config_${base}_${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+// detectors in the configuration vs detectors in the latest QC run (CytoFLEX names; spelling differences ignored)
+const detKey = s => normName(s).replace(/af(?=\d)/g, 'a');
+// detectors in the latest QC run or calibration, for the side-by-side view
+function qcDetectors(inst) {
+  if (/CytoFLEX/.test(inst.model)) {
+    const all = runsBySn[inst.sn] || [], d = all.filter(r => !isIR(r)).pop(), ir = all.filter(isIR).pop();
+    if (!d) return null;
+    const list = Object.keys(d.C || {}).filter(ch => ch !== 'FSC' && ch !== 'SSC').map(ch => ({det:ch, val:d.C[ch][0], run:d}));
+    if (ir) for (const ch of Object.keys(ir.C || {})) if (/^IR/.test(ch)) list.push({det:ch, val:ir.C[ch][0], run:ir});
+    return {list, label:'Gain', when:`Latest daily QC ${fmtD(d.date)}${ir ? ', IR QC ' + fmtD(ir.date) : ''}`, src:'QC run'};
+  }
+  const S = SORTERS[inst.sn];
+  if (S && S.cals && S.cals.length) {
+    const c = [...S.cals].reverse().find(x => x.fl && x.fl.some(v => v != null));
+    if (!c) return null;
+    return {list:c.fl.map((v, k) => v == null ? null : {det:'FL' + (k + 1), val:v}).filter(Boolean), label:'Bead mean', when:`Latest calibration with detector bead means ${fmtD(new Date(c.t.replace(' ', 'T')))}`, src:'calibration log'};
+  }
+  return null;
+}
+// detector-by-detector comparison: sheet on the left, latest QC on the right; rows that differ are highlighted
+function cfgCompare(inst, c) {
+  const Q = qcDetectors(inst);
+  if (!Q) return '';
+  const used = new Set(), lasers = [...new Set(c.rows.map(r => r.laser))];
+  const groups = lasers.map(l => ({l, rows:c.rows.filter(r => r.laser === l).map(r => { const q = Q.list.find(x => !used.has(x) && detKey(x.det) === detKey(r.det)); if (q) used.add(q); return {r, q}; })}));
+  // second pass: same detector position, different name (e.g. sheet V525-KrC, QC V525-KrO): same part before the "-"
+  const base = d => (/^[A-Z]+\d{3}-/i.test(d) ? d.split('-')[0] : '').toLowerCase();
+  for (const g of groups) for (const x of g.rows) if (!x.q && base(x.r.det)) { const q = Q.list.find(y => !used.has(y) && base(y.det) === base(x.r.det)); if (q) { used.add(q); x.q = q; } }
+  // QC detectors missing from the sheet go under the laser they belong to (CytoFLEX names), else at the end
+  const extra = Q.list.filter(q => !used.has(q));
+  for (const q of extra) {
+    const lz = laserOf(q.det), g = /CytoFLEX/.test(inst.model) && groups.find(g => g.rows.some(x => laserOf(x.r.det) === lz || (x.q && laserOf(x.q.det) === lz)));
+    if (g) g.rows.push({q}); else { let o = groups.find(g => g.l === '\u0000'); if (!o) groups.push(o = {l:'\u0000', rows:[]}); o.rows.push({q}); }
+  }
+  const same = (a, b) => a.toLowerCase() === b.toLowerCase(), named = (a, b) => detKey(a) === detKey(b);
+  const nDiff = groups.reduce((n, g) => n + g.rows.filter(x => !x.r || !x.q || !named(x.r.det, x.q.det)).length, 0);
+  const col = l => { const nm = +((l.match(/(\d{3})/) || [])[1]); return /^Spot/.test(l) ? '' : nm ? laserColor(nmLaser(nm)) : laserColor(/^UV/i.test(l) ? 'UV' : /^IR/i.test(l) ? 'IR' : ''); };
+  const fmtV = v => v == null ? '' : Math.abs(v) >= 1000 ? Math.round(v).toLocaleString() : String(+(+v).toFixed(1));
+  return `<div class="cfgchk ${nDiff ? 'warn' : 'ok'}"><b>${nDiff ? `${nDiff} difference${nDiff > 1 ? 's' : ''} between the sheet and the ${Q.src}` : `Every detector in the sheet is in the ${Q.src}, and the reverse`}</b> · ${esc(Q.when)}. Only detector names can be compared: the QC files do not record filters or fluorochromes.</div>
+    <div class="scroll"><table class="cfgt cmp"><thead><tr><th colspan="3" class="sidehd">Configuration sheet</th><th colspan="2" class="sidehd">Latest ${esc(Q.src)}</th><th></th></tr>
+    <tr><th>Detector</th><th>Fluorochromes</th><th>Filter</th><th>Detector</th><th>${esc(Q.label)}</th><th>Comparison</th></tr></thead><tbody>` + groups.map(g => {
+      const cl = g.l === '\u0000' ? '' : col(g.l), title = g.l === '\u0000' ? 'Not in the sheet' : g.l || 'Laser not stated in the sheet';
+      return `<tr class="cfglas"><td colspan="6"${cl ? ` style="color:${cl}"` : ''}>${cl ? `<i class="ldot" style="background:${cl}"></i>` : ''}${esc(title)}</td></tr>` + g.rows.map(({r, q}) => {
+        const st = r && q ? (same(r.det, q.det) ? 'Same' : named(r.det, q.det) ? 'Same, written differently' : 'Different name for this detector') : r ? 'In the sheet, not in QC' : 'In QC, not in the sheet';
+        return `<tr class="${r && q ? (named(r.det, q.det) ? '' : 'diff') : 'diff'}"><td>${r ? `<b>${esc(r.det)}</b>` : '—'}</td><td>${r ? esc(r.fluor) : ''}</td><td>${r ? esc(r.filter) : ''}</td><td class="qs">${q ? `<b>${esc(q.det)}</b>` : '—'}</td><td class="qs">${q ? esc(fmtV(q.val)) : ''}</td><td>${esc(st)}</td></tr>`;
+      }).join('');
+    }).join('') + '</tbody></table></div>';
+}
+function cfgTable(c) {
+  const lasers = [...new Set(c.rows.map(r => r.laser))];
+  const col = l => { const nm = +((l.match(/(\d{3})/) || [])[1]); return /^Spot/.test(l) ? '' : nm ? laserColor(nmLaser(nm)) : laserColor(/^UV/i.test(l) ? 'UV' : /^IR/i.test(l) ? 'IR' : ''); };
+  return `<div class="scroll"><table class="cfgt"><thead><tr><th>Detector</th><th>Fluorochromes</th><th>Filter</th></tr></thead><tbody>` + lasers.map(l => {
+    const rs = c.rows.filter(r => r.laser === l), cl = col(l);
+    return `<tr class="cfglas"><td colspan="3"${cl ? ` style="color:${cl}"` : ''}>${cl ? `<i class="ldot" style="background:${cl}"></i>` : ''}${esc(l || 'Laser not stated in the sheet')} <small>${rs.length} detector${rs.length > 1 ? 's' : ''}</small></td></tr>`
+      + rs.map(r => `<tr><td><b>${esc(r.det)}</b></td><td>${esc(r.fluor)}</td><td>${esc(r.filter)}</td></tr>`).join('');
+  }).join('') + '</tbody></table></div>';
+}
+function renderConfigs() {
+  const sec = $('cfgsec');
+  if (CFG === null) {
+    sec.innerHTML = '<h2>Instrument configurations</h2><p class="lbl">Loading…</p>';
+    fetch('data/configs.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(d => { if (!CFG) setConfigs(d); }, () => { CFG = CFG || false; }).then(() => { if (state.page === 'configs') renderConfigs(); });
+    return;
+  }
+  const upd = `<label class="dlbtn" style="cursor:pointer">Load an updated spreadsheet (.xlsx)<input type="file" id="cfgfile" accept=".xlsx" hidden></label>`;
+  if (!CFG) { sec.innerHTML = `<h2>Instrument configurations</h2><p class="lbl">No configuration spreadsheet in this build. Download BroadFlow_Configs from Google Sheets (File › Download › Microsoft Excel) and load it here.</p>${upd}`; return; }
+  const withCfg = INSTRUMENTS.filter(i => CFG.byInst[i.sn]), without = INSTRUMENTS.filter(i => !CFG.byInst[i.sn]);
+  if (!cfgState.sel) cfgState.sel = (withCfg[0] || {}).sn || (CFG.unmatched[0] || {}).id || '';
+  // instrument picker: one row of buttons per model (replaces a long dropdown, user 2026-12-22)
+  const chip = (v, l, title) => `<button class="cfgchip" data-cfg="${esc(v)}" aria-pressed="${v === cfgState.sel}"${title ? ` title="${esc(title)}"` : ''}>${esc(l)}</button>`;
+  const models = [...new Set(withCfg.map(i => i.model))];
+  const rowOf = (label, chips) => `<div class="cfgrow"><span class="cfgrl">${esc(label)}</span><div>${chips}</div></div>`;
+  const sheetLabel = c => { const same = CFG.unmatched.filter(x => x.sheet === c.sheet); return same.length > 1 ? `${c.sheet} ${same.indexOf(c) + 1}` : c.sheet.replace(/^Sony-/, ''); };
+  const sel = `<div class="cfgpick" role="group" aria-label="Instrument">`
+    + [['Analyzers', false], ['Sorters', true]].map(([k, so]) => models.filter(m => isSorter(m) === so).map(m => rowOf(m, withCfg.filter(i => i.model === m).map(i => chip(i.sn, i.nick.startsWith(m) ? i.nick.replace(m, '').trim() || i.nick : i.nick, cfgName(i) + ' (' + i.model + ')')).join(''))).join('')).join('')
+    + (CFG.unmatched.length ? rowOf('Other (not tracked here)', CFG.unmatched.map(c => chip(c.id, sheetLabel(c), c.title)).join('')) : '')
+    + '</div>' + (without.length ? `<p class="lbl" style="margin:4px 0 0">No configuration in the spreadsheet: ${esc(without.map(cfgName).join(', '))}.</p>` : '');
+  const inst = instOf(cfgState.sel), m = inst && CFG.byInst[inst.sn];
+  const c = m ? (m.list[cfgState.alt] || m.list[0]) : CFG.list.find(x => x.id === cfgState.sel);
+  let body = '';
+  if (c) {
+    const how = !inst ? 'This configuration matches no instrument tracked on this site.'
+      : m.how === 'named' ? `The spreadsheet names ${esc(cfgName(inst))} in this configuration.` : `Matched by model: the spreadsheet has no configuration naming ${esc(cfgName(inst))}.`;
+    const alts = m && m.list.length > 1 ? `<p class="lbl">Other matching configurations in the spreadsheet: <select id="cfgalt" aria-label="Configuration">${m.list.map((x, k) => `<option value="${k}"${k === cfgState.alt ? ' selected' : ''}>${esc(x.title)} [${esc(x.sheet)}]${x.isDefault ? ' (default)' : ''}</option>`).join('')}</select></p>` : '';
+    body = `<h3 style="margin:16px 0 2px">${esc(c.title)}</h3><p class="lbl">Sheet "${esc(c.sheet)}"${c.isDefault ? ' · marked as the default configuration on the instruments' : ''}. ${how}${/MA900/i.test(c.title + c.sheet) ? ' Spot grouping from the MA900 Operator\'s Guide (pp. 211–212): detectors on a spot read light excited by both of its lasers.' : ''}${c.lasersNote ? ' Lasers listed in the sheet: ' + esc(c.lasersNote) + '.' : ''}</p>${alts}`
+      + ((inst && cfgCompare(inst, c)) || cfgTable(c)) + (c.notes.length ? `<p class="lbl">Notes in the sheet: ${esc(c.notes.join(' · '))}</p>` : '');
+  }
+  const when = s => s ? fmtDT(new Date(s)) : 'unknown';
+  sec.innerHTML = `<h2>Instrument configurations</h2>
+    <p class="lbl">Optical configuration (lasers, detectors, filters, fluorochromes) from the core's configuration spreadsheet. Source: ${esc(CFG.file || 'spreadsheet')}, downloaded ${esc(when(CFG.downloaded))}; loaded ${esc(when(CFG.loaded))}. Google Sheets downloads do not include the sheet's own edit date. ${CFG.list.length} configurations, ${withCfg.length} of ${INSTRUMENTS.length} registered instruments matched.${cfgState.msg ? ' <b>' + esc(cfgState.msg) + '</b>' : ''}</p>
+    <div class="bkrow" style="align-items:center;margin:10px 0"><button class="dlbtn" id="cfgdl1"${c ? '' : ' disabled'}>Download CSV (this instrument)</button><button class="dlbtn" id="cfgdlall">Download CSV (all instruments)</button>${upd}</div>${sel}${body}`;
+}
+async function importConfigSheet(bytes, name, res) {
+  const book = await readWorkbook(bytes);
+  const sheets = book.sheets.map(s => ({name:s.name, rows:s.rows.map(r => Array.from(r || [], v => v ?? null))}));
+  const list = parseConfigBook(sheets);
+  if (!list.length) throw new Error('no configuration tables found (expected header rows such as "Laser | Parameter Name | Bandpass Filter")');
+  const stamp = zipStamp(bytes);
+  const src = {file:name, downloaded:stamp, loaded:new Date().toISOString(), sheets};
+  setConfigs(src);
+  let saved = ' Shown until reload (saving unavailable).';
+  if (db && dbState !== 'off') { try { await db.collection('configs').doc('current').set({...src, sheets:JSON.stringify(sheets)}); saved = ' Saved.'; } catch (e) { saved = ' Shown for now, but saving failed.'; } }
+  const msg = `Configuration spreadsheet loaded: ${list.length} configurations from ${book.sheets.length} sheets` + (book.skipped ? `; ${book.skipped} login/password tab${book.skipped > 1 ? 's' : ''} not opened` : '') + '.' + saved;
+  if (res) Object.assign(res, {st:'svc', text:msg});
+  cfgState.msg = msg;
+  return msg;
+}
+// newest file time inside the .xlsx (Google sets these at download)
+function zipStamp(bytes) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eocd = -1; for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) return '';
+  let p = dv.getUint32(eocd + 16, true), best = 0;
+  for (let k = 0, n = dv.getUint16(eocd + 10, true); k < n && dv.getUint32(p, true) === 0x02014b50; k++) {
+    const t = dv.getUint16(p + 12, true), d = dv.getUint16(p + 14, true);
+    const ms = new Date((d >> 9) + 1980, ((d >> 5) & 15) - 1, d & 31, t >> 11, (t >> 5) & 63, (t & 31) * 2).getTime();
+    if (ms > best) best = ms;
+    p += 46 + dv.getUint16(p + 28, true) + dv.getUint16(p + 30, true) + dv.getUint16(p + 32, true);
+  }
+  return best ? new Date(best).toISOString() : '';
+}
+const isConfigBook = names => names.some(n => /cytoflex|sh800|ma900|config/i.test(n)) && !names.some(n => /instrument\s*information/i.test(n));
+document.addEventListener('change', async e => {
+  if (e.target.id === 'cfgalt') { cfgState.alt = +e.target.value; renderConfigs(); }
+  else if (e.target.id === 'cfgfile' && e.target.files[0]) {
+    const f = e.target.files[0];
+    try { await importConfigSheet(new Uint8Array(await f.arrayBuffer()), f.name); } catch (err) { cfgState.msg = 'Couldn’t read it: ' + err.message; }
+    renderConfigs();
+  }
+});
+document.addEventListener('click', e => {
+  const ch = e.target.closest('.cfgchip');
+  if (ch) { cfgState.sel = ch.dataset.cfg; cfgState.alt = 0; renderConfigs(); return; }
+  if (e.target.closest('#cfgdl1')) cfgDownload(cfgState.sel);
+  else if (e.target.closest('#cfgdlall')) cfgDownload('all');
+});
+function watchConfigs() {
+  db.collection('configs').onSnapshot(snap => {
+    const d = snap.docs.find(x => x.id === 'current'); if (!d) return;
+    const v = d.data(); if (!v || !v.sheets) return;
+    try {
+      const src = {...v, sheets:typeof v.sheets === 'string' ? JSON.parse(v.sheets) : v.sheets};
+      if (!CFG_SRC || (src.loaded || '') > (CFG_SRC.loaded || '')) { setConfigs(src); if (state.page === 'configs') renderConfigs(); }
+    } catch {}
+  }, () => {});
+}
 
 // ------------------------------------------------------------------ service record spreadsheet
 // The BTS service-record Google Sheet stays the place records are kept. Staff download it
@@ -1421,7 +1893,7 @@ function setDbNote() {
     slow:'Storage unavailable. Added files may not be saved.',
     off:'Storage unavailable in this view. Added files are kept until page reload only.',
     error:'Saved data couldn’t be loaded' + (dbMsg ? ': ' + dbMsg : '.')}[dbState];
-  $('dbnote').textContent = t;
+  $('dbnote').textContent = window.claude && window.claude.standalone ? 'Standalone copy: read-only, added files are shown until reload and not saved.' : t;
 }
 async function connectDb() {
   try { db = window.claude && window.claude.use ? await window.claude.use('db') : null; } catch { db = null; }
@@ -1436,6 +1908,7 @@ async function connectDb() {
     if (changed && addRuns(savedRuns)) render();
   }, () => {});
   watchService();
+  watchConfigs();
   watchNotes();
   db.collection('runs').onSnapshot(snap => {
     if (!snap.metadata.fromCache) { clearTimeout(timer); dbState = 'ok'; }
@@ -1476,8 +1949,8 @@ async function handleFiles(fileList) {
       bytes = new Uint8Array(await f.arrayBuffer());
       if (/\.qcr$/i.test(f.name)) { run = parseQcr(bytes.slice().buffer, f.name); kind = 'qcr'; }
       else if (/\.csv$/i.test(f.name)) { run = parseCsv(new TextDecoder('utf-8').decode(bytes), f.name); kind = 'csv'; }
-      else if (/\.xlsx$/i.test(f.name)) { await importServiceSheet(bytes, res); renderResults(); render(); continue; }
-      else { Object.assign(res, {st:'skip', text:'Not a QC file (.qcr or .csv) or the service spreadsheet (.xlsx).'}); continue; }
+      else if (/\.xlsx$/i.test(f.name)) { const bk = await readWorkbook(bytes); if (isConfigBook(bk.tabs.map(t => t.name))) await importConfigSheet(bytes, f.name, res); else await importServiceSheet(bytes, res); renderResults(); render(); continue; }
+      else { Object.assign(res, {st:'skip', text:'Not a QC file (.qcr or .csv), the service spreadsheet or the configuration spreadsheet (.xlsx).'}); continue; }
     } catch (err) { Object.assign(res, {st:'skip', text:'Couldn’t read it: ' + err.message}); continue; }
     const when = fmtDT(parseT(run.t));
     if (!run.sn) {   // older CytExpert files don't say which instrument they came from: ask, but don't remember
@@ -1672,7 +2145,9 @@ function parseCsv(text, name) {
 
 // ------------------------------------------------------------------ boot
 Promise.all([fetch('data/instruments.json').then(r => r.json()), fetch('data/runs.json').then(r => r.json()),
-  fetch('data/sorters.json').then(r => r.ok ? r.json() : {}).catch(() => ({}))]).then(([insts, list, sorters]) => {
+  fetch('data/sorters.json').then(r => r.ok ? r.json() : {}).catch(() => ({})),
+  fetch('data/pchealth.json').then(r => r.ok ? r.json() : {}).catch(() => ({}))]).then(([insts, list, sorters, pch]) => {
+  Object.assign(PCH, pch);
   for (const i of insts) { i.sn = 'i' + i.tag; INSTRUMENTS.push(i); if (i.serial) SERIALS[i.serial] = i.sn; }
   addRuns(list);
   for (const [k, S] of Object.entries(sorters)) if (instOf(k) && S.cals && S.cals.length) prepSorter(k, S);

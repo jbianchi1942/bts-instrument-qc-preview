@@ -13,7 +13,7 @@
 :root{color-scheme:light dark;
   --bg:light-dark(#d5dbe0,#16191c);--panel:light-dark(#ffffff,#1f2428);--ink:light-dark(#0d0f11,#eef1f3);
   --mute:light-dark(#4d5660,#9aa4ad);--line:light-dark(#c4cbd1,#30363c);--grid:light-dark(#e6eaed,#2a2f34);
-  --las-uv:light-dark(#7b1fa2,#d59ae6);--las-violet:light-dark(#5a3dc8,#b5a6ff);--las-blue:light-dark(#0b63c5,#7db6ff);--las-yellow:light-dark(#8a6a00,#f0c94a);--las-red:light-dark(#c0261d,#ff8f85);--las-ir:light-dark(#8c3b2a,#e9a594);--las-scatter:light-dark(#4a5560,#b9c3cc);
+  --las-duv:light-dark(#6d214f,#e39ac0);--las-uv:light-dark(#7b1fa2,#d59ae6);--las-violet:light-dark(#5a3dc8,#b5a6ff);--las-blue:light-dark(#0b63c5,#7db6ff);--las-yellow:light-dark(#8a6a00,#f0c94a);--las-red:light-dark(#c0261d,#ff8f85);--las-ir:light-dark(#8c3b2a,#e9a594);--las-scatter:light-dark(#4a5560,#b9c3cc);
   --alarm:#e8251a;--warn:#fbb315;--good:#0aac23;--trace:light-dark(#3b4550,#b9c3cc);--band:light-dark(#eef1f3,#262b30);--sd1:light-dark(#dce2e7,#323940);
   --mid:light-dark(#efefef,#383838)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
@@ -116,7 +116,7 @@ details.sgrp .sitem{font-size:14px;min-height:40px}
 .callout-proposal{background:#fff4d6;border:1px solid #e8cf86;border-radius:10px;padding:14px 18px;margin:16px 0;color:#3d2e00}
 .callout-proposal h3{margin:0 0 6px}.callout-proposal p{margin:6px 0;line-height:1.5}.callout-proposal table{margin:10px 0;background:transparent}.callout-proposal td,.callout-proposal th{vertical-align:top}
 .mgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}.mgrid.m4{grid-template-columns:repeat(4,minmax(0,1fr))}
-.mgrid.mcols{margin:0 0 8px;padding:0 14px;font-size:13px;font-weight:600;color:var(--mute);text-transform:uppercase;letter-spacing:.03em}
+.mgrid.mcols{margin:4px 0 10px;padding:0 14px;font:700 17px Inter,sans-serif;color:var(--ink);letter-spacing:0}   /* column headers: larger, main text colour (user, 2026-12-22) */
 h3.mhead{margin:28px 0 10px;font-size:15px}h3.mhead:first-child{margin-top:4px}
 .mc{min-width:0;border:1px solid var(--line);border-radius:10px;padding:12px 14px 6px;background:var(--panel);transition:outline-color .3s}.mc svg{width:100%;display:block}.mc.flash{outline:2px solid var(--trace);outline-offset:4px}
 a.bookit{color:inherit;font-weight:600;text-decoration:underline;text-underline-offset:2px}
@@ -148,6 +148,8 @@ a.bookit{color:inherit;font-weight:600;text-decoration:underline;text-underline-
 p.about-intro{margin:8px 0 0;max-width:110ch;font-size:15px}
 ul.about-src{margin:6px 0 0;padding-left:20px}ul.about-src li{margin:3px 0}
 table.about td:first-child{font-weight:600}
+[data-tab="PC health"] h3{margin:18px 0 6px}
+.specgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;margin:6px 0 14px}.mc.spec svg{width:100%;height:auto;display:block}.spech{margin:14px 0 4px;font-size:15px}.specleg{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px;color:var(--mute);margin:2px 0 4px}.specleg span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 ol.howto{margin:6px 0 0;padding-left:20px;font-size:14px}ol.howto li{margin:6px 0}
 .dlbtn{align-self:flex-start;min-height:36px;padding:0 14px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);font:600 14px Inter,sans-serif;cursor:pointer}.dlbtn:hover{background:var(--band)}
 .notesgrid{display:grid;grid-template-columns:1fr 1fr;gap:28px}@media (max-width:1100px){.notesgrid{grid-template-columns:1fr}}
@@ -163,7 +165,7 @@ ul.notes{list-style:none;margin:0;padding:0}ul.notes li{padding:10px 0;border-to
 .snav .sitem:hover{background:var(--sd1)}
 .snav .sitem[aria-current=true]{background:var(--panel);color:var(--ink);border-color:var(--ink)}
 .snav .sitem:focus:not(:focus-visible){outline:none}
-.shead{margin:10px 0 6px;padding:12px 8px 0;border-top:1px solid var(--line);font:600 12px Inter,sans-serif;text-transform:uppercase;letter-spacing:.05em;color:var(--mute)}
+.shead{margin:12px 0 8px;padding:14px 8px 0;border-top:1px solid var(--line);font:700 17px Inter,sans-serif;letter-spacing:0;color:var(--ink)}   /* main sidebar section (user, 2026-12-22) */
 h1 a{color:inherit;text-decoration:none}
 table.home tbody tr{cursor:pointer}table.home tbody tr:hover{background:var(--band)}
 table.home td .dot{display:inline-block;vertical-align:middle;margin-right:4px}
@@ -225,6 +227,10 @@ details.svcmore[open] summary{color:var(--ink)}
 .tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--ink)}
 .tabs + section, .tabs ~ section{margin-top:12px}
 [hidden]{display:none !important}
+.futurelist{margin:6px 0 0;padding-left:20px;max-width:110ch;font-size:15px}.futurelist li{margin:6px 0;line-height:1.5}
+.cfgpick{border:1px solid var(--line);border-radius:10px;padding:6px 12px}.cfgrow{display:grid;grid-template-columns:170px 1fr;gap:10px;align-items:baseline;padding:5px 0;border-bottom:1px solid var(--line)}.cfgrow:last-child{border-bottom:0}.cfgrl{font:600 13px Inter,sans-serif;color:var(--mute)}.cfgrow>div{display:flex;flex-wrap:wrap;gap:6px}.cfgchip{font:500 13px Inter,sans-serif;padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--ink);cursor:pointer}.cfgchip:hover{background:var(--band)}.cfgchip[aria-pressed=true]{background:var(--ink);color:var(--panel);border-color:var(--ink)}#cfgsec label.dlbtn{display:inline-flex;align-items:center}#cfgsec select{font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);max-width:100%}.cfgt{width:100%;border-collapse:collapse}.cfgt th,.cfgt td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--line);vertical-align:top}.cfgt th{font:700 15px Inter,sans-serif;color:var(--ink)}.cfgt td:nth-child(3){white-space:nowrap}.cfglas td{font:700 15px Inter,sans-serif;padding-top:16px;background:var(--band)}.cfglas small{font-weight:500;color:var(--mute);margin-left:6px}.cfgchk{margin:10px 0;padding:10px 12px;border-radius:8px;border-left:4px solid var(--good);background:var(--band)}.cfgchk.warn{border-left-color:var(--warn)}.cmp th.sidehd{font:700 13px Inter,sans-serif;color:var(--mute);border-bottom:0;padding-bottom:0}.cmp td.qs,.cmp th:nth-child(4),.cmp th:nth-child(5){border-left:2px solid var(--line)}.cmp tr.diff td{background:color-mix(in srgb,var(--warn) 22%,transparent)}.cmp tr.diff td:last-child{font-weight:700}
+.spotgrp{border-top:1px solid var(--line);margin-top:14px;padding-top:4px}
+.homecols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}.homecols .panel{margin:0}.homeintro{margin:0 0 10px}@media(max-width:1200px){.homecols{grid-template-columns:1fr}}
 .svclist{list-style:none;padding:0;margin:10px 0 0;font-size:14px}
 .svclist li{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:6px 0;border-top:1px solid var(--grid)}
 .svclist .x{background:none;border:0;color:var(--mute);cursor:pointer;min-height:44px;min-width:44px;font-size:18px}
@@ -248,54 +254,65 @@ ol.steps li::before{content:counter(s);display:block;font:700 22px "Inter Tight"
     </div>
   </div>
 </header>
-<div class="pvbanner" role="note"><b>Preview.</b> Sample data from 5 instruments; serial numbers and asset tags are replaced with placeholders. Files dropped on Add QC data are read in the browser only: they are not uploaded or saved, and are cleared on reload. Notes and AI summaries are not active in this preview.</div>
+<div class="pvbanner" role="note"><b>Preview.</b> Sample data from 17 instruments; serial numbers and asset tags are replaced with placeholders. Files dropped on Add QC data are read in the browser only: they are not uploaded or saved, and are cleared on reload. Notes and AI summaries are not active in this preview.</div>
 
 <div class="layout">
 <aside class="side" id="side" aria-label="Instruments and sections"></aside>
 <main>
   <section class="panel" id="aboutsec" hidden>
     <h2>About</h2>
-    <p class="about-intro">BTS Instrument QC collects the QC and calibration data that the core's flow cytometers and cell sorters already produce, and shows it in one place. For each instrument it plots QC metrics over time (laser delay and power, gains, bead medians and CVs, detector bead means, drop drive, sort delay), with failed runs and service visits shown. Plots follow the layout of the UMGCC InstrumentQC dashboard: one plot per metric, one point per run, with out-of-limit results in red, vendor QC limits as dashed lines and service visits as vertical lines. Each CytoFLEX QC run is reported as Passed, Caution (failure limited to non-indicator channels) or Failed. It flags expired beads, channels near their limits, recurring failures, instrument warnings and step changes or drift since the last service, so performance changes can be seen and addressed before they cause a failed run or a failed sort.</p>
+    <p class="about-intro">BTS Instrument QC collects the QC and calibration data that the core's flow cytometers and cell sorters already produce, and shows it in one place.</p>
+    <p class="about-intro"><b>Trend charts.</b> For each instrument the site plots QC metrics over time: laser delay and power, gains or PMT voltages, bead medians and CVs, detector bead means, drop drive and sort delay. The layout follows the UMGCC InstrumentQC dashboard: one plot per metric and one point per run, with out-of-limit results in red, vendor QC limits as dashed lines and service visits as vertical lines.</p>
+    <p class="about-intro"><b>Spectral instruments</b> (Sony ID7000 and FP7000, BD FACSDiscover S8) are shown per laser as bead median | gain | rCV for each channel, as on UMGCC's spectral pages, with a bead spectrum across all channels of each laser.</p>
+    <p class="about-intro"><b>Status and alerts.</b> Each CytoFLEX QC run is reported as Passed, Caution (failure limited to non-indicator channels) or Failed. The site flags expired beads, channels near their limits, recurring failures, instrument warnings, and step changes or drift since the last service, so that performance changes can be addressed before they cause a failed run or a failed sort.</p>
+    <p class="about-intro"><b>PC health.</b> A tab on each instrument summarises the instrument PC's drives, disk condition, Windows errors and warnings, and updates, from the USB collector's report.</p>
+    <p class="about-intro"><b>Instrument Configs.</b> A separate page (sidebar) shows each instrument's optical configuration (lasers, detectors, fluorochromes, filters) from the core's configuration spreadsheet, next to the detectors in its latest QC run or calibration, with CSV downloads.</p>
     <h3 style="margin-top:16px">Readers available for</h3>
     <ul class="lbl about-src">
-      <li><b>Analyzers:</b> Beckman Coulter CytoFLEX LX; CytoFLEX S (same file format expected; not yet verified with CytoFLEX S files)</li>
-      <li><b>Sorters:</b> Sony MA900, Sony SH800</li>
+      <li><b>Analyzers:</b> Beckman Coulter CytoFLEX LX and CytoFLEX S (same .qcr format); Sony ID7000 (spectral)</li>
+      <li><b>Sorters:</b> Sony MA900, Sony SH800, Sony FP7000 (spectral), BD FACSDiscover S8</li>
     </ul>
+    <h3 style="margin-top:16px">Collected and exported data</h3>
+    <table class="about">
+      <thead><tr><th>Kind</th><th>What it is</th><th>Instruments</th><th>How it is used</th></tr></thead>
+      <tbody>
+        <tr><td><b>Collected</b></td><td>Files the instrument software writes on its own, copied from the instrument PC by the read-only USB collector or by hand: CytoFLEX .qcr QC reports, Sony Cell Sorter Software text logs and parameter files, FP7000 Daily QC result folders (XML), FACSChorus service reports (JSON), plus the collector's PC health report.</td><td>CytoFLEX, MA900, SH800, FP7000, FACSDiscover S8; PC health for 8 PCs</td><td>The main source for every instrument page, all alerts and status. Collected automatically from whatever the software keeps, back to the start of its logs.</td></tr>
+        <tr><td><b>Exported</b></td><td>Files a user saves from the instrument software on purpose: ID7000 Daily QC CSV exports, Sony Cell Sorter Software Log window exports (Sort Calibration and Chip Alignment CSV), CytoFLEX QC report CSV.</td><td>ID7000 (Luna, Artemis): the only source. Sony sorters: Grumpy Cat, December 2026, as a second source.</td><td>ID7000: shown as the main data. Sony sorters: shown only with Data source set to Software export, never mixed with collected values, because some values with the same name differ in definition (drop drive, deflection, bead HP-CV; see Help).</td></tr>
+      </tbody>
+    </table>
     <h3 style="margin-top:16px">Data flow</h3>
     <ol class="steps">
       <li>QC or calibration runs on the instrument. The instrument software writes a QC file or log entry.</li>
-      <li>Current state: QC files are collected manually (copied by USB stick, or placed in Dropbox where available) and dropped on the Add QC data page. The instrument is identified by serial number and duplicates are skipped.</li>
+      <li>Current state: QC files are collected manually, mostly with the read-only USB collector (which also records PC health), or from Dropbox where available. CytoFLEX files can be dropped on the Add QC data page; other formats are loaded by the build script. The instrument is identified by serial number (or asset tag where the files carry none) and duplicates are skipped.</li>
       <li>The files are parsed and the runs are added to the archive.</li>
       <li>The dashboard shows the new runs, alerts and trends.</li>
     </ol>
-    <div class="callout-proposal" role="note">
-      <h3>Proposed: automated QC data collection</h3>
-      <p>QC files are currently spread across the instrument PCs. Some instruments have Dropbox and some do not, so collection depends on manual copying by USB stick or Dropbox. The proposed setup removes the manual steps.</p>
-      <table class="about">
-        <thead><tr><th>Option</th><th>How it works</th><th>Manual steps</th><th>Requires</th></tr></thead>
-        <tbody>
-          <tr><td><b>1. Automated collection (target)</b></td><td>A scheduled copy script on each instrument PC runs twice a day (for example 10:00 and 16:00). It copies new QC files and logs to one central location. A central computer parses them, updates the archive and rebuilds this dashboard.</td><td>None</td><td>IT approval for a scheduled task on each instrument PC (copy only; nothing installed); a central location reachable from every instrument PC (Dropbox, network share or Google Drive); an always-on computer for processing</td></tr>
-          <tr><td><b>2. Dropbox, manual</b></td><td>On instruments with Dropbox, staff copy new QC files into a shared QC inbox folder. The central computer processes the folder on a schedule.</td><td>Copy files each week, or after each QC</td><td>Shared Dropbox folder; Dropbox approved for QC files</td></tr>
-          <tr><td><b>3. USB stick, manual</b></td><td>On instruments without Dropbox or network access, a read-only collector script run from a USB stick copies QC files and logs to the stick and records PC status (drive space, Windows errors and warnings, software versions). It writes nothing on the instrument PC. The files are then added from a networked computer. In use since December 2026.</td><td>Visit each instrument, then add the files</td><td>USB use permitted on instrument PCs</td></tr>
-        </tbody>
-      </table>
-      <p>Options 2 and 3 can cover instruments that option 1 cannot reach. QC files contain instrument settings and bead measurements only, with no sample or user data. Raw files are kept in the central archive, so the full history can be reprocessed when a reader is improved.</p>
-    </div>
+    <p class="lbl">Automated collection is proposed on the Future page.</p>
     <h3 style="margin-top:16px">QC sources by instrument type</h3>
     <div class="scroll"><table class="stack about">
       <thead><tr><th>Type</th><th>Models</th><th>QC source</th><th>Tracked</th><th>Input</th></tr></thead>
       <tbody>
-        <tr><td>Analyzer</td><td>CytoFLEX LX, CytoFLEX S</td><td>Daily QC and IR QC reports (.qcr, or exported .csv), one file per run</td><td>Pass/fail, laser delay and power, gain, median vs bead target, rCV, bead lot and expiry</td><td>Bulk import; file drop on this page</td></tr>
-        <tr><td>Sorter</td><td>Sony MA900, SH800</td><td>Cell Sorter Software logs (Logs\Cell Sorter Software *.log). Logs rotate after about a year.</td><td>Calibration results and errors by step, drop drive and clock, break-off, sort delay, bead HP-CV, detector bead means, side-stream deflection, sheath pressure, laser power (MA900), drive during sorts, instrument warnings</td><td>Bulk import (no serial in the logs)</td></tr>
+        <tr><td>Analyzer</td><td>CytoFLEX LX, CytoFLEX S</td><td>Collected: Daily QC and IR QC reports (.qcr). Exported .csv reports are also accepted.</td><td>Pass/fail, laser delay and power, gain, median vs bead target, rCV, bead lot and expiry</td><td>Bulk import; file drop on this page</td></tr>
+        <tr><td>Analyzer (spectral)</td><td>Sony ID7000</td><td>Exported: Daily QC CSV exports (DQC_*.csv), one file per run</td><td>Pass/fail by laser step, bead height, PMT voltage and rCV for the channels in the export (a fixed subset: 4 per laser on 320, 355 and 405 nm, FSC, SSC and 1 channel on 488 nm, 1 channel on 561 and 637 nm), failure comments</td><td>Build script</td></tr>
+        <tr><td>Sorter</td><td>Sony MA900, SH800</td><td>Collected: Cell Sorter Software logs (Logs\Cell Sorter Software *.log; rotate after about a year). Exported (optional, separate Data source): Sort Calibration and Chip Alignment CSV from the Log window.</td><td>Calibration results and errors by step, drop drive and clock, break-off, sort delay, bead HP-CV, detector bead means, side-stream deflection, sheath pressure, laser power, drive during sorts, instrument warnings</td><td>Bulk import (serial from the PC's parameter files)</td></tr>
+        <tr><td>Sorter (spectral)</td><td>Sony FP7000</td><td>Collected: Daily QC result folders (Qclogs\DailyQclogs, XML)</td><td>Pass/fail and fail messages, area median and rCV for the named channels, PMT voltages, 32-channel bead spectrum per laser, laser spot interval</td><td>Build script (no serial in the files; matched by asset tag)</td></tr>
+        <tr><td>Sorter</td><td>BD FACSDiscover S8</td><td>Collected: FACSChorus service reports (Log\ServiceReports, JSON), one CS&amp;T setup per report</td><td>CS&amp;T status and warnings, gain, bead median, rCV and on-target per detector (86), laser delay and power, nozzle and setup kind</td><td>Build script</td></tr>
         <tr><td>Other</td><td>Models not listed above</td><td>Not yet defined</td><td>None</td><td>None</td></tr>
       </tbody>
     </table></div>
     <h3 style="margin-top:16px">Data sources</h3>
     <ul class="lbl about-src">
-      <li>CytoFLEX: Nyan Cat (395 runs, Oct 2024 – Dec 2026) and Salem (2,516 runs, Jun 2020 – Dec 2026). 722 Salem files without a serial number were assigned by source folder.</li>
-      <li>Sorters: Stepan (MA900, Jan – Dec 2026) and Pudge (SH800, Nov 2025 – Dec 2026).</li>
+      <li>CytoFLEX LX: Nyan Cat (395 runs, Oct 2024 – Dec 2026), Salem (2,516 runs, Jun 2020 – Dec 2026; 722 files without a serial number assigned by source folder), Professor McGonagall (469 runs, Dec 2025 – Dec 2026), Crookshanks (409 runs, Jan 2025 – Dec 2026).</li>
+      <li>CytoFLEX S: Mrs. Norris (1,365 runs, Jul 2021 – Dec 2026), DJ Catnip (938 runs, Jul 2021 – Dec 2026).</li>
+      <li>Sony ID7000: Luna (820 Daily QC runs, Mar 2021 – Dec 2026), Artemis (245 Daily QC runs, Apr 2025 – Dec 2026).</li>
+      <li>Sony MA900: Nala (488 calibrations), Smudge (356), Stepan (175), Super Waffles (112, from May 2026 on a new PC). Sony SH800: Grumpy Cat (317), Lil Bub (264), Pudge (188). Logs from Nov 2025 – Dec 2026.</li>
+      <li>Sony FP7000: Uni (186 Daily QC runs, Nov 2025 – Dec 2026). BD FACSDiscover S8 at Binney: 13 CS&amp;T setups (Apr – Nov 2026).</li>
+      <li>Exported: Luna and Artemis Daily QC CSV (all ID7000 data); Grumpy Cat Sort Calibration and Chip Alignment logs, December 2026 (10 records, Software export data source).</li>
+      <li>PC health: USB collector reports from 8 instrument PCs (December 2026).</li>
       <li>Instrument names, rooms and serial numbers: bookitlab instrument list and the service record spreadsheet.</li>
+      <li>Optical configurations: the core's configuration spreadsheet (BroadFlow_Configs, Google Sheets), downloaded Dec 22, 2026; 18 configurations, 18 of 22 tracked instruments matched (none for the ID7000s, FP7000 or S8). Updated by downloading it again and loading it on the Instrument Configs page.</li>
       <li>Service records: service record spreadsheet (dropped on this page). Markers labelled "inferred" are derived from QC data, not from service records.</li>
+      <li>Vendor documentation used for limits, units and definitions: CytoFLEX IFU, MA900, ID7000 and FP7000 Operator's Guides, BD FACSDiscover S8 User's Guide, FP7000 specifications.</li>
       <li>Dropped runs and raw files are stored with this page.</li>
     </ul>
   </section>
@@ -309,7 +326,8 @@ ol.steps li::before{content:counter(s);display:block;font:700 22px "Inter Tight"
       <tr><td><b>Passed / Failed</b></td><td>CytoFLEX: result reported by CytExpert for the latest daily QC run. To pass, every channel must have gain within 20% of the target gain, bead median (MFI) within 5% of the target MFI, and rCV ≤5% for channels on the 405, 488, 561 and 638 nm lasers or ≤7% for channels on the 355, 375 and 808 nm lasers (CytoFLEX IFU B49006AP, p. 5-19). Laser power and laser delay are also checked (p. 5-2). A run stopped for low event rate ("no beads detected") is not a QC failure (p. 5-13). A new bead lot can fail up to 3 times on first use while target gains are established (p. 5-13).</td></tr>
       <tr><td><b>Caution</b></td><td>CytoFLEX: the QC run failed, but only in channels that are not indicator channels. The instrument can be used; resolution or sensitivity may be reduced in the failed channels (listed in the Run log). Indicator channels (one main channel per laser): FSC, SSC, UV405, V450-PB, B525-FITC, Y585-PE, R660-APC, IR840-A790. A failure in any indicator channel or laser, or no beads detected, is <b>Failed</b>. Approach from UMGCC InstrumentQC (Rach).</td></tr>
       <tr><td><b>Calibrated / Failed</b></td><td>Sony MA900 / SH800: result of the latest auto calibration session with automatic setup beads: sorting chip alignment, laser delay adjustment, droplet stream calibration, side stream calibration and sort delay calibration (MA900 Operator's Guide p. 49). Attempts within 90 min count as one session. This is not the Sony Daily QC or Performance QC (see Future).</td></tr>
-      <tr><td><b>Action / Warning / Note</b></td><td>Alerts computed by this site. Action: last QC or calibration failed, or beads expired. Warning: repeated failures, step changes or drift since the last service record, recurring instrument warnings. Note: context (several bead lots in use, small changes).</td></tr>
+      <tr><td><b>Passed / Failed (spectral)</b></td><td>Sony ID7000 and FP7000: the Daily QC result in the instrument's file: Pass, Fail or Requires Attention (FP7000: fail messages = Failed, warning messages only = Requires Attention). <b>Requires attention</b> (shown as a caution): the calibrations completed, but a user-defined QC criterion (±1, 2 or 3 SD over a chosen period) was exceeded or a laser other than 488 nm is outside specification (ID7000 Operator's Guide v2.0, pp. 35, 104; FP7000 Operator's Guide v1.3, pp. 102, 161). Cancelled runs are not shown. BD FACSDiscover S8: the CS&amp;T status. <b>Passed with warnings</b>: some metrics moved away from their baseline values while still meeting specifications (S8 User's Guide, p. 81); the warnings are shown in the run log and tooltips.</td></tr>
+      <tr><td><b>Action / Warning / Note</b></td><td>Alerts computed by this site. Action: last QC or calibration failed, or beads expired. Warning: repeated failures, step changes or drift since the last service record, recurring instrument warnings. Note: context (several bead lots in use, small changes). Spectral instruments: failed or cautioned runs, days without a passing run, bead lots and rCV near a stated limit; laser drift and step alerts are CytoFLEX and Sony sorter only.</td></tr>
     </table>
 
     <h3 style="margin-top:16px">CytoFLEX metrics</h3>
@@ -328,7 +346,7 @@ ol.steps li::before{content:counter(s);display:block;font:700 22px "Inter Tight"
       <tr><th>Metric</th><th>Definition</th><th>What a change means</th></tr>
       <tr><td><b>Bead HP-CV (%)</b></td><td>Half-peak CV (CV from the peak width at half height) of the automatic setup beads at the best chip stage position found by chip alignment, per chip size.</td><td>Rising: optical or alignment degradation, chip or fluidics problems. Only increases are a fault.</td></tr>
       <tr><td><b>Detector bead mean</b></td><td>Setup bead mean per detector (FL1–FL12) at calibration.</td><td>A decline in one detector: that detector or its filter. All detectors on one laser: the laser.</td></tr>
-      <tr><td><b>Laser power</b></td><td>MA900 laser output (mW or %) logged at calibration.</td><td>Held constant by Automatic Power Control (Operator's Guide p. 211), so it should stay flat. A drop means the laser can no longer reach its set power: contact service.</td></tr>
+      <tr><td><b>Laser power</b></td><td>MA900: laser output (mW or %) logged at calibration. SH800: measured laser power read during chip alignment (log field LaserPowerMeas); the log gives no unit, so each laser is compared with its own history.</td><td>MA900 output is held constant by Automatic Power Control (Operator's Guide p. 211), so it should stay flat. A drop means the laser can no longer reach its set power: contact service.</td></tr>
       <tr><td><b>Drop drive at calibration</b></td><td>Amplitude of the piezoelectric drive voltage that vibrates the sorting chip, optimized by auto calibration for each chip (Operator's Guide p. 141).</td><td>A setting, not a measurement. Chip-to-chip jumps are expected.</td></tr>
       <tr><td><b>Drive during sorts</b></td><td>Drop drive applied by Control Breakoff during each sort (median, min–max). Control Breakoff adjusts the drive to keep the break-off point and side streams found at calibration; if the break-off cannot be recovered, sorting stops with an error (Operator's Guide p. 141).</td><td>A wide min–max range within one sort: sheath pressure or temperature changed during the sort, and the sort delay set at the start may no longer be correct (Petersen 2003).</td></tr>
       <tr><td><b>Drop clock, break-off position, sort delay, deflection</b></td><td>Settings chosen by auto calibration: drop clock is the drive frequency; sort delay is the number of drops between the detection point and the break-off point; deflection is the side-stream angle (Operator's Guide pp. 141–142).</td><td>Settings, not measurements. Large unexplained changes: nozzle, chip or fluidics.</td></tr>
@@ -337,45 +355,69 @@ ol.steps li::before{content:counter(s);display:block;font:700 22px "Inter Tight"
       <tr><td><b>Errors and warnings</b></td><td>Instrument messages from the Cell Sorter Software log, grouped by type (leak, laser/temperature, pressure/air, chip/tube handling).</td><td>Clusters of the same warning often precede a failure (e.g. leak warnings before the Pudge waste pump replacement, May 2026).</td></tr>
     </table>
 
+    <h3 style="margin-top:16px">Spectral instrument metrics (ID7000, FP7000, FACSDiscover S8)</h3>
+    <table class="about">
+      <tr><th>Metric</th><th>Definition</th><th>What a change means</th></tr>
+      <tr><td><b>Bead median / height</b></td><td>Median signal of the QC beads in each channel (ID7000: height; FP7000: area; S8: CS&amp;T bead median).</td><td>Read together with the gain: a falling median at constant gain, or a rising gain at a constant median, means less signal reaching the detector.</td></tr>
+      <tr><td><b>PMT voltage / Gain</b></td><td>Detector setting used for the QC run (ID7000 and FP7000: PMT voltage set by the software, shown as reported; S8: the gain in dB that puts the setup beads on their target MFI, User's Guide p. 82).</td><td>Rising over weeks: less light reaching the detector (laser, alignment, filter or detector ageing). All channels of one laser together point to the laser. S8 daily checks warn at a gain change of more than 25% (linear gain ≥ 100) or more than 25 linear units (linear gain &lt; 100) from baseline (p. 84).</td></tr>
+      <tr><td><b>rCV (%)</b></td><td>Robust CV of the bead peak in each channel.</td><td>Rising rCV: alignment, fluidics or bead preparation. Only increases are a fault. S8 fail limits (User's Guide p. 83): 10% for detectors below a wavelength cut-off per laser (Blue 700, Violet 655, Yellow-green 750, Red 810, UV 590 nm), 15% at or above it, 20% for scatter; daily checks also warn at an absolute change of more than 2.5% or a relative change of more than 50% from baseline. FP7000: limits taken from the fail messages when they state one. ID7000: limits are user-defined in the software and not in the export.</td></tr>
+      <tr><td><b>Bead spectrum</b></td><td>Bead median and rCV in every channel of one laser, for the latest passing run in the selected range (solid) and the first passing run in the range (dashed). FP7000: the 32-channel array (CH4–CH35); S8: detectors by wavelength.</td><td>A change in one part of the spectrum points to those detectors or filters; a change across the whole laser points to the laser or alignment.</td></tr>
+      <tr><td><b>Laser values</b></td><td>FP7000: laser spot interval and array PMT voltage from the Daily QC files. S8: laser delay and laser power (mW) from the CS&amp;T result. ID7000 exports contain no laser values, and list only a fixed subset of channels (CH1, CH2, CH3, CH12 on 320, 355 and 405 nm; FSC, SSC, CH12 on 488 nm; CH12 on 561 nm; CH23 on 637 nm), so the 561 and 637 nm tabs have one channel and no bead spectrum.</td><td>S8 laser power warning levels (User's Guide p. 84), drawn as dashed lines: Blue &lt; 99 mW, Violet &lt; 45 mW, Yellow-green &lt; 45 mW, Red &lt; 90 mW, UV &lt; 27 mW. S8 laser delay: warning at a change of more than 50% from baseline; its unit is not stated in the guide. FP7000 values are shown as reported: no units are stated in the files.</td></tr>
+    </table>
+
     <h3 style="margin-top:16px">Charts</h3>
     <table class="about">
       <tr><th>Tab</th><th>How to read it</th></tr>
-      <tr><td><b>Detectors (CytoFLEX)</b></td><td>Select a laser. Top row: laser power and laser delay. Below: one row per detector on that laser, with gain, median vs target (%) and rCV (%). One point per QC run; red points are channels or lasers outside the CytoFLEX QC limits in that run. Dashed red lines: QC limits (median ±5% of target; rCV limit per channel). Vertical lines: service records (solid) and events inferred from the QC data (dashed).</td></tr>
-      <tr><td><b>Laser names</b></td><td>Lasers are labelled by wavelength and colour-coded. CytoFLEX QC files name lasers by colour only (UV, Violet, Blue, Yellow, Red, IR); the wavelengths are from the CytoFLEX IFU B49006AP, p. 1-39: UV 355 nm, NUV 375 nm, Violet 405 nm, Blue 488 nm, Yellow 561 nm, Red 638 nm, IR 808 nm. Sony logs record the wavelength directly.</td></tr>
-      <tr><td><b>Detectors (sorters)</b></td><td>Setup bead HP-CV, laser power (MA900) and setup bead mean per detector, one point per successful calibration on the selected chip size. Red triangles on the axis: failed calibration sessions. The Sony software logs contain no per-metric acceptance limits, so no limit lines are drawn. Service record lines come from the service-record spreadsheet.</td></tr>
-      <tr><td><b>Sorting (sorters)</b></td><td>Drop drive at calibration, drive during sorts (bar = min–max per sort), drop clock, break-off position, sort delay, side-stream deflection per stream, sheath pressure and room temperature, for the selected chip size.</td></tr>
-      <tr><td><b>Errors and warnings (sorters)</b></td><td>Calibration results, instrument error and warning messages, and service records by date.</td></tr>
-      <tr><td><b>Run log / Calibration log</b></td><td>Latest runs or sessions, newest first, with a CSV download of the instrument's full history.</td></tr>
+      <tr><td><b>Detectors (CytoFLEX)</b></td><td>Select a laser. Top row: laser power and laser delay. Below: one row per detector on that laser, with gain, median vs target (%) and rCV (%). One point per QC run; red points are channels or lasers outside the CytoFLEX QC limits in that run. Dashed red lines: QC limits (median ±5% of target; rCV limit per channel). Vertical lines: service records (solid) and events inferred from the QC data (dashed). Scatter (FSC, SSC) has no rCV chart: CytExpert QC does not evaluate scatter rCV. Detectors recorded only in a few runs with a different detector configuration (e.g. Crookshanks on 2026-09-04) are listed in a note instead of charted.</td></tr>
+      <tr><td><b>Laser names</b></td><td>Lasers are labelled by wavelength and colour-coded. CytoFLEX QC files name lasers by colour only (UV, Violet, Blue, Yellow, Red, IR); the wavelengths are from the CytoFLEX IFU B49006AP, p. 1-39: UV 355 nm, NUV 375 nm, Violet 405 nm, Blue 488 nm, Yellow 561 nm, Red 638 nm, IR 808 nm. Sony logs record the wavelength directly. ID7000 and FP7000: DUV 320 nm, UV 355 nm, Violet 405 nm, Blue 488 nm, Yellow-green 561 nm, Red 637 nm, as in the QC files (the FP7000 guide and specifications list the UV laser as 349 nm; to be confirmed for Uni). The S8 reports its own wavelengths (UV 349 nm, 405, 488, 561, 637 nm).</td></tr>
+      <tr><td><b>Detectors (spectral instruments)</b></td><td>Select a laser (or Scatter, or Imaging on the S8). Laser values first where the instrument records them, then the bead spectrum, then one row per channel: bead median | gain or PMT voltage | rCV. Red points: runs with a failure or warning on that laser or channel. S8 manual setups (gains set by hand) are listed in the run log only.</td></tr>
+      <tr><td><b>Lasers and detectors (Sony MA900 / SH800)</b></td><td>First row: setup bead HP-CV. Then laser power and setup bead mean per detector, one point per successful calibration on the selected chip size. MA900: grouped by detection spot as in the Operator's Guide (pp. 211–212, 216): spot 1 has the 488 and 561 nm lasers and detectors FL1–FL5; spot 2 has the 405 and 638 nm lasers and FL6–FL12. Detectors on a spot read light excited by both of its lasers; filter labels are from the core configuration spreadsheet (FL4 685/40; the guide's standard pattern has 695/50). SH800: lasers and detectors shown separately: neither the SH800 logs nor the core configuration spreadsheet state which laser each detector reads; filter labels from the spreadsheet (configuration 2, the default). Red triangles on the axis: failed calibration sessions. The Sony software logs contain no per-metric acceptance limits, so no limit lines are drawn. Service record lines come from the service-record spreadsheet.</td></tr>
+      <tr><td><b>Data source (Sony sorters with software exports)</b></td><td><b>Collected logs</b> (default): values parsed from the Cell Sorter Software text logs copied by the USB collector. <b>Software export</b>: the Sort Calibration and Chip Alignment logs exported from the software's Log window as CSV. The two are never mixed. Same in both: session results, chip, nozzle, drop clock, sort delay, sort phase, charge, FL bead means, break-off position (within 1). Different definitions: <b>drop drive</b> (collected: drive at droplet alignment; export: final drive after sort timing alignment), <b>deflection</b> (SH800 collected: raw DC value; export: relative to the software zero, raw − 2048), <b>bead HP-CV</b> (collected: one value from the best chip stage statistics; export: CV and HP-CV per channel, FSC, BSC, FL1–FL6). Only in the collected logs: laser power, sheath pressure, room temperature, errors and warnings, drive during sorts. Alerts and the status card always use the collected logs.</td></tr>
+      <tr><td><b>Sorting (Sony MA900 / SH800)</b></td><td>Drop drive at calibration, drive during sorts (bar = min–max per sort), drop clock, break-off position, sort delay, side-stream deflection per stream, sheath pressure and room temperature, for the selected chip size.</td></tr>
+      <tr><td><b>Errors and warnings (Sony MA900 / SH800)</b></td><td>Calibration results, instrument error and warning messages, and service records by date.</td></tr>
+      <tr><td><b>Run log / Calibration log</b></td><td>Latest runs or sessions, newest first, with failure reasons and a CSV download of the instrument's full history.</td></tr>
+      <tr><td><b>Instrument Configs</b></td><td>Optical configuration of each instrument (lasers, detectors, fluorochromes, filters) from the core's configuration spreadsheet (BroadFlow_Configs). Select an instrument; download the configuration of that instrument or of all instruments as CSV. "Matched by model" means the spreadsheet has no configuration naming that instrument, so the model-wide one is shown. Where QC data exists (CytoFLEX, MA900, SH800), the sheet and the latest QC run or calibration are shown side by side, one row per detector; highlighted rows are detectors in only one of the two, or with a different name in each (same laser and wavelength, e.g. V525-KrC and V525-KrO). Differences in capitalisation only are not counted. Filters and fluorochromes are not in the QC files. The date shown is when the spreadsheet was downloaded (Google Sheets downloads carry no edit date). MA900 detectors are grouped by detection spot (Operator's Guide pp. 211–212); the SH800 sheet does not state lasers per detector.</td></tr>
+      <tr><td><b>PC health</b></td><td>From the USB collector's latest report for the instrument PC: findings (low system drive space, disk not healthy, disk errors, unexpected shutdowns, antivirus off, restart pending, no recent Windows updates), system details, drives, disk hardware and Windows errors and warnings of the last 30 days. Shows "no report" until the collector has been run on that PC.</td></tr>
     </table>
 
     <h3 style="margin-top:16px">Using the charts</h3>
     <ul class="about-src">
-      <li>Hover over a point for the run date, value, bead lot and QC result. Hover over a service marker for the service record.</li>
-      <li>1M / 3M / 6M / 1Y / All / Custom set the date range for every tab.</li>
+      <li>Home shows Analyzers and Sorters in two columns, each sorted by latest QC or calibration date, newest first; instruments without data are listed last.</li>
+      <li>Hover over a point for the run date, value, bead lot and QC result (S8: setup kind and nozzle). Hover over a service marker for the service record.</li>
+      <li>1M / 3M / 6M / 1Y / All / Custom set the date range for every tab. With Data source set to Software export, charts span the export period instead.</li>
+      <li>Units are shown only where the instrument's file or vendor documentation states them.</li>
       <li>"view trend" in an alert opens the tab and highlights the chart for the metric and channel concerned.</li>
     </ul>
   </section>
   <section class="panel" id="futuresec" hidden>
     <h2>Future</h2>
-    <p class="about-intro">Changes to QC practice under consideration.</p>
-    <h3 style="margin-top:16px">Recommended practice: MA900 Daily QC and Performance QC</h3>
-    <p class="about-intro">The MA900 has two QC functions separate from the startup auto calibration (Operator's Guide pp. 51–52, 125). <b>Daily QC</b> checks chip alignment and optical characteristics with automatic setup beads, measuring rCV, Area and Height of the QC target channel against the imported bead lot file. <b>Performance QC</b>, recommended once a month, checks detector linearity and sensitivity (Separation Index) with 8-peak beads. Results are stored with bead lot and can be exported to CSV; the software shows Performance QC history as Levey-Jennings plots. Stepan's logs show Daily QC run once (at installation) and no regular Performance QC. Running both would add bead-lot-tracked detector QC to the sorter pages; a reader for the Daily QC and Performance QC result files (XML) can be added to this site.</p>
-    <h3 style="margin-top:16px">Recommended practice: bead MFI at fixed settings</h3>
-    <p class="about-intro">CytoFLEX daily QC adjusts each detector's gain until the QC beads reach their target, so the bead median is corrected every day and instrument drift only appears indirectly, as a change in gain. Acquiring the same QC beads once at fixed gains before daily QC gives a direct MFI measurement that the QC has not corrected. Its trend shows loss of sensitivity in a detector or laser as it happens, and shows how far the instrument drifts between QC runs. The UMGCC flow core (InstrumentQC, D. Rach) acquires 3,000 QC beads at fixed settings before and after daily QC for this reason, and reports significant drift from the set point in samples acquired before daily QC on some instruments. Running daily QC at startup, before samples are acquired, is recommended for the same reason.</p>
-    <h3 style="margin-top:16px">Possible addition: Levey-Jennings limits and Westgard rules</h3>
-    <p class="about-intro">Levey-Jennings charts add fixed control limits to a trend plot: the mean and ±1, ±2 and ±3 SD of a baseline period (for example the first 20 QC days after a service visit or bead lot change). Westgard rules then flag patterns against those limits, as in clinical laboratory QC. They apply to independent control measurements, such as bead MFI acquired at fixed settings, one result per day; values that the instrument adjusts or regulates (CytoFLEX median vs target, laser power held by power control, sheath pressure) are not suitable. Open points before adoption: which metrics, which rules should raise an alert, and the source of acceptance limits (vendor documentation, CLSI H62, ISAC/SRL guidance).</p>
-    <table class="about">
-      <tr><th>Rule</th><th>Triggered by</th><th>Usually indicates</th></tr>
-      <tr><td><b>1-3s</b></td><td>One result beyond ±3 SD</td><td>Large error: bad run, bubble, wrong beads</td></tr>
-      <tr><td><b>2-2s</b></td><td>Two consecutive results beyond the same ±2 SD limit</td><td>Systematic shift</td></tr>
-      <tr><td><b>R-4s</b></td><td>Two consecutive results on opposite sides, more than 4 SD apart</td><td>Random error, unstable measurement</td></tr>
-      <tr><td><b>4-1s</b></td><td>Four consecutive results beyond the same ±1 SD limit</td><td>Small sustained shift</td></tr>
-      <tr><td><b>10x</b></td><td>Ten consecutive results on the same side of the mean</td><td>Slow drift or small step</td></tr>
-    </table>
-    <p class="lbl" style="margin-top:6px">A single result beyond ±2 SD is expected about once in 20 runs and is not a rule violation.</p>
-
-  </section>
+    <p class="about-intro">Changes to data collection and QC practice under consideration.</p>
+    <div class="callout-proposal" role="note">
+      <h3>Proposed: automated QC data collection</h3>
+      <p>QC files are currently spread across the instrument PCs. Some instruments have Dropbox and some do not, so collection depends on manual copying by USB drive or Dropbox. The proposed setup removes the manual steps.</p>
+      <table class="about">
+        <thead><tr><th>Option</th><th>How it works</th><th>Manual steps</th><th>Requires</th></tr></thead>
+        <tbody>
+          <tr><td><b>1. Automated collection (target)</b></td><td>A scheduled copy script on each instrument PC runs twice a day (for example 10:00 and 16:00). It copies new QC files and logs to one central location. A central computer parses them, updates the archive and rebuilds this dashboard.</td><td>None</td><td>IT approval for a scheduled task on each instrument PC (copy only; nothing installed); a central location reachable from every instrument PC (Dropbox, network share or Google Drive); an always-on computer for processing</td></tr>
+          <tr><td><b>2. Dropbox, manual</b></td><td>On instruments with Dropbox, staff copy new QC files into a shared QC inbox folder. The central computer processes the folder on a schedule.</td><td>Copy files each week, or after each QC</td><td>Shared Dropbox folder; Dropbox approved for QC files</td></tr>
+          <tr><td><b>3. USB drive, manual</b></td><td>On instruments without Dropbox or network access, a read-only collector script run from a USB drive copies new QC files and logs to the drive (files already on the drive are skipped) and records PC health (drive space, disk condition, Windows errors and warnings, updates, software versions). It writes nothing on the instrument PC. The files are then added from a networked computer. In use since December 2026.</td><td>Visit each instrument, then add the files</td><td>USB use permitted on instrument PCs</td></tr>
+        </tbody>
+      </table>
+      <p>Options 2 and 3 can cover instruments that option 1 cannot reach. QC files contain instrument settings and bead measurements, with no sample data. Some also record the name of the user who ran QC (ID7000 Daily QC exports, FACSChorus reports); this site does not read or store those names. Raw files are kept in the central archive, so the full history can be reprocessed when a reader is improved.</p>
+    </div>
+    <h3 style="margin-top:16px">Ideas</h3>
+    <ul class="futurelist">
+      <li><b>Integration with the instrument maintenance tracker</b>: QC and instrument maintenance tracked in one place, with QC alerts included in the weekly email.</li>
+      <li><b>MA900 Daily QC and Performance QC</b>: run the MA900's built-in Daily QC and monthly Performance QC (8-peak beads), and add their results to this site.</li>
+      <li><b>S8 daily performance checks</b>: run them daily as BD recommends, and copy the S8's CS&amp;T export folder for the full history.</li>
+      <li><b>Sony Chip Alignment exports</b>: a monthly export from each MA900 and SH800 for per-channel bead CV and HP-CV.</li>
+      <li><b>Bead MFI at fixed settings</b>: acquire QC beads at fixed gains before CytoFLEX daily QC, to see drift directly.</li>
+      <li><b>Complete configuration spreadsheet</b>: add the ID7000s, FP7000 and S8, fix the Crookshanks entry, confirm filters, and date each filter change.</li>
+      <li><b>Levey-Jennings limits and Westgard rules</b>: control limits from a baseline period, with rule-based alerts, for metrics measured at fixed settings.</li>
+    </ul>
+</section>
   <section class="panel" id="bookitsec" hidden></section>
+  <section class="panel" id="cfgsec" hidden></section>
   <section class="panel" id="addsec" hidden>
     <h2>Add QC data</h2>
     <div class="add" style="margin-top:12px">
@@ -383,7 +425,7 @@ ol.steps li::before{content:counter(s);display:block;font:700 22px "Inter Tight"
         <label class="drop" id="drop">
           <input type="file" id="files" multiple accept=".qcr,.csv,.xlsx">
           <b>Drop files here</b>
-          <span class="lbl">or anywhere on the site, or click to select. Accepted: CytoFLEX .qcr / .csv, service record spreadsheet (.xlsx). Multiple files and instruments at once.</span>
+          <span class="lbl">or anywhere on the site, or click to select. Accepted: CytoFLEX .qcr / .csv, service record spreadsheet and configuration spreadsheet (.xlsx). Multiple files and instruments at once.</span>
         </label>
         <p class="note" id="dbnote"></p>
         <div id="addlog"></div>
@@ -391,13 +433,16 @@ ol.steps li::before{content:counter(s);display:block;font:700 22px "Inter Tight"
       <div>
         <h3>Instructions</h3>
         <ol class="howto">
-          <li><b>CytoFLEX daily QC / IR QC:</b> on the instrument PC, copy the .qcr files from the CytExpert QC folder (path to be confirmed) to a USB stick or Dropbox. Drop the files here. Exported QC report .csv files are also accepted.</li>
+          <li><b>CytoFLEX daily QC / IR QC:</b> on the instrument PC, copy the .qcr files from the CytExpert QC folder with the USB collector (or by hand to a USB stick or Dropbox). Drop the files here. Exported QC report .csv files are also accepted.</li>
           <li><b>Files without a serial number</b> (older CytExpert versions): select the instrument when asked. The choice applies to that drop only.</li>
+          <li><b>Optical configurations:</b> in the BroadFlow_Configs Google Sheet, File › Download › Microsoft Excel (.xlsx). Drop it here or load it on the Instrument Configs page.</li>
           <li><b>Service records:</b> in the Google Sheet, File › Download › Microsoft Excel (.xlsx). Drop the downloaded file here. It updates the service record of every instrument.</li>
-          <li><b>Sony MA900 / SH800:</b> calibration data comes from the Cell Sorter Software logs, loaded by the import script. Dropping sorter logs here is not available yet.</li>
+          <li><b>Sony MA900 / SH800:</b> calibration data comes from the Cell Sorter Software logs, collected with the USB collector and loaded by the import script. Software exports (Log window › Sort Calibration or Chip Alignment › export CSV) are loaded by the build script and shown as a separate Data source. Dropping sorter files here is not available yet.</li>
+          <li><b>Sony ID7000:</b> export the Daily QC results as CSV in the ID7000 software, copy the files from the PC and load them with the build script. The Operator line in these files is not read.</li>
+          <li><b>Sony FP7000, BD FACSDiscover S8:</b> the Daily QC result folders (FP7000, <code>Qclogs\DailyQclogs</code>) and FACSChorus service reports (S8, <code>Log\ServiceReports</code>) are copied from the instrument PC and loaded by the build script. Dropping them here is not available yet.</li>
         </ol>
         <h3 style="margin-top:14px">File handling</h3>
-        <p class="lbl">Files are matched to instruments by serial number. Duplicate runs are skipped; new runs are added and the raw file is archived. Service spreadsheet: new and changed entries are imported; the file is not stored and login/password tabs are not read.</p>
+        <p class="lbl">Files are matched to instruments by serial number (FP7000 files carry none and are matched by instrument when loaded). Duplicate runs are skipped; new runs are added and the raw file is archived. Service spreadsheet: new and changed entries are imported; the file is not stored and login/password tabs are not read.</p>
       </div>
     </div>
   </section>
